@@ -609,7 +609,7 @@ function receiptTotals(order: Order, payable: number, extraRows = ''): string {
     ${parcelCharges > 0 ? kvRow(['', 'Parcel', String(Math.round(parcelCharges))]) : ''}
     ${Number(order.discount || 0) > 0 ? kvRow(['', 'Discount', `-${Math.round(Number(order.discount))}`]) : ''}
     ${Math.abs(roundOff) >= 0.005 ? kvRow(['', 'Round off', `${roundOff >= 0 ? '+' : ''}${roundOff.toFixed(2)}`]) : ''}
-    ${tax.gstEnabled ? kvRow(['', 'CGST (2.5%)', tax.cgstAmount.toFixed(2)]) + kvRow(['', 'SGST (2.5%)', tax.sgstAmount.toFixed(2)]) + kvRow(['', 'Additional GST (5%)', tax.gstAmount.toFixed(2)]) : order.gstRate === 0 ? kvRow(['', 'GST', 'Off']) : ''}
+    ${tax.gstEnabled ? kvRow(['', 'CGST (2.5%)', tax.cgstAmount.toFixed(2)]) + kvRow(['', 'SGST (2.5%)', tax.sgstAmount.toFixed(2)]) : ''}
     ${extraRows}
     <div class="solid"></div>
     ${kvRow(['Grand Total', moneyHtml(payable)], { big: true })}
@@ -3427,7 +3427,10 @@ function NewBillPanel() {
             }
           </p>
           {lastBill && <div className="mt-3 space-y-1 text-sm">
-            <p>Additional GST (5%): ₹{Number(lastBill.gstAmount || 0).toFixed(2)}{!lastBill.gstEnabled ? ' — Off' : ''}</p>
+            {lastBill.gstEnabled && <>
+              <p>CGST (2.5%) ₹{Number(lastBill.cgstAmount ?? 0).toFixed(2)}</p>
+              <p>SGST (2.5%) ₹{Number(lastBill.sgstAmount ?? 0).toFixed(2)}</p>
+            </>}
             <p className="font-bold text-lg">Final total: {formatCurrency(lastBill.total)}</p>
           </div>}
         </div>
