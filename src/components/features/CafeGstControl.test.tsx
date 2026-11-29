@@ -1,7 +1,7 @@
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { CafeGstControl } from './CafeGstControl';
 import Receipt from './Receipt';
 import { calculateCafeGst } from '@/lib/cafeGst';
@@ -44,6 +44,41 @@ describe('Cafe GST display and receipts', () => {
     createdAt: '2026-10-04T06:00:00Z', updatedAt: '2026-10-04T06:00:00Z',
     ...calculateCafeGst(100),
   };
+  it('sends the preview markup and divider styles together to the print frame', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<Receipt order={order} onClose={() => {}} />));
+      const receipt = host.querySelector('.cafe-receipt')!;
+      const printButton = Array.from(host.querySelectorAll('button')).find(button => button.textContent?.includes('Print Receipt'))!;
+      await act(async () => printButton.click());
+      const frame = document.querySelector('iframe')!;
+      const printed = frame.contentDocument!;
+      expect(printed.querySelector('.cafe-receipt')?.outerHTML).toBe(receipt.outerHTML);
+      const styles = printed.querySelector('style')?.textContent;
+      expect(styles).toContain(host.querySelector('style')?.textContent);
+      expect(styles).toContain('border-top-style: dashed');
+      expect(styles).toContain('border-top: 2px solid');
+      expect(styles).toContain('grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)');
+      expect(printed.querySelectorAll('.receipt-strong-rule')).toHaveLength(2);
+      expect(printed.querySelectorAll('thead th')).toHaveLength(7);
+      vi.spyOn(frame.contentWindow!, 'focus').mockImplementation(() => {});
+      const print = vi.spyOn(frame.contentWindow!, 'print').mockImplementation(() => {});
+      await vi.advanceTimersByTimeAsync(350);
+      expect(print).toHaveBeenCalledOnce();
+      frame.contentWindow!.onafterprint?.(new Event('afterprint'));
+      expect(frame.isConnected).toBe(false);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.clearAllTimers();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
   it('prints the saved 5% split and total without dividing the item price by 1.05', () => {
     const html = renderToStaticMarkup(<Receipt order={order} onClose={() => {}} />);
     expect(html).toContain('CGST (2.5%)');
