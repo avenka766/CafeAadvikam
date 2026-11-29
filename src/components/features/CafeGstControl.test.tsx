@@ -62,6 +62,8 @@ describe('Cafe GST display and receipts', () => {
       expect(styles).toContain(host.querySelector('style')?.textContent);
       expect(styles).toContain('border-top-style: dashed');
       expect(styles).toContain('border-top: 2px solid');
+      expect(styles).toContain('@container (max-width: 60mm)');
+      expect(printed.querySelector('.receipt-ending')?.textContent).toContain('Thank You');
       expect(styles).toContain('grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)');
       expect(printed.querySelectorAll('.receipt-strong-rule')).toHaveLength(2);
       expect(printed.querySelectorAll('thead th')).toHaveLength(7);

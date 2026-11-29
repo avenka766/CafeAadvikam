@@ -26,7 +26,7 @@ function rupee(n: number) { return String(Math.round(n)); }
 
 const receiptStyles = `
 .cafe-receipt {
-  box-sizing: border-box; width: 100%; padding: 16px 15px; color: #111827;
+  box-sizing: border-box; width: 100%; container-type: inline-size; padding: 16px 15px; color: #111827;
   background: white; font: 12px/1.4 'Courier New', monospace; overflow-wrap: anywhere;
 }
 .cafe-receipt p { margin: 0; }
@@ -54,10 +54,18 @@ const receiptStyles = `
 .cafe-receipt .receipt-provisional { border: 1px dashed currentColor; padding: 4px; }
 .cafe-receipt .receipt-footer { text-align: center; font-size: 11px; font-weight: bold; }
 .cafe-receipt .receipt-payment-split { padding-left: 8px; }
+@container (max-width: 60mm) {
+  .cafe-receipt .receipt-sheet { font-size: 10px; line-height: 1.25; }
+  .cafe-receipt .receipt-title, .cafe-receipt .receipt-total { font-size: 12px; }
+  .cafe-receipt .receipt-small, .cafe-receipt .receipt-address, .cafe-receipt .receipt-footer { font-size: 9px; }
+  .cafe-receipt .receipt-rule { margin: 5px 0; }
+  .cafe-receipt .receipt-kot-divider { margin: 8px 0; }
+  .cafe-receipt th, .cafe-receipt td { padding-top: 1px; padding-bottom: 1px; }
+}
 @media print {
   .cafe-receipt { padding: 0; color: black; }
   .cafe-receipt .receipt-rule, .cafe-receipt thead { border-color: black; }
-  .cafe-receipt tr, .cafe-receipt .receipt-total { break-inside: avoid; }
+  .cafe-receipt tr, .cafe-receipt .receipt-total, .cafe-receipt .receipt-ending { break-inside: avoid; }
 }
 `;
 
@@ -151,142 +159,146 @@ ${receiptStyles}
         {/* ── RECEIPT ── */}
         <style>{receiptStyles}</style>
         <div ref={receiptRef} className="cafe-receipt">
+          <div className="receipt-sheet">
 
-          {/* KOT SLIP */}
-          <div className="receipt-heading">
-            <p className="receipt-bold">{dateStr} {timeStr}</p>
-            <p className="receipt-bold">KOT - {kotNo}</p>
-            <p className="receipt-title">{orderLabel}</p>
-          </div>
-          <div className="receipt-rule receipt-dashed" />
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Item</th>
-                <th scope="col" className="receipt-center">Special Note</th>
-                <th scope="col" className="receipt-right receipt-number">Qty.</th>
-              </tr>
-            </thead>
-            <tbody>
-              {order.items.map(ci => (
-                <tr key={ci.menuItem.id} className="receipt-bold">
-                  <td>{ci.menuItem.name}</td>
-                  <td className="receipt-center receipt-small">{ci.notes || '--'}</td>
-                  <td className="receipt-right">{ci.quantity}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-
-          {/* Divider between KOT and Bill */}
-          <div className="receipt-rule receipt-dashed receipt-kot-divider" />
-
-          {/* PAID BILL */}
-          {order.pendingSync && (
-            <div className="receipt-heading receipt-provisional">
-              <p className="receipt-small">PROVISIONAL - OFFLINE</p>
-              <p className="receipt-small">Not a final GST bill</p>
+            {/* KOT SLIP */}
+            <div className="receipt-heading">
+              <p className="receipt-bold">{dateStr} {timeStr}</p>
+              <p className="receipt-bold">KOT - {kotNo}</p>
+              <p className="receipt-title">{orderLabel}</p>
             </div>
-          )}
-          <div className="receipt-heading">
-            <p className="receipt-title">PAID</p>
-            <p className="receipt-title">{CAFE.name}</p>
-            <p className="receipt-address">{CAFE.address}</p>
-            <p className="receipt-address">GST No: {CAFE.gst}</p>
-            <p className="receipt-address">FSSAI No: {CAFE.fssai}</p>
-          </div>
-
-          <div className="receipt-rule" />
-
-          <div className="receipt-small receipt-meta-line">
-            <span className="receipt-bold">Name: </span>
-            <span>{order.customerName || ''}</span>
-          </div>
-
-          <div className="receipt-rule" />
-
-          <div className="receipt-meta receipt-small">
-            <span>Date: {dateStr}</span>
-            <span className="receipt-right receipt-bold">{orderLabel}</span>
-          </div>
-          <div className="receipt-small receipt-meta-line">{timeStr}</div>
-          <div className="receipt-meta receipt-small">
-            <span>Cashier: {cashierName}</span>
-            <span className="receipt-right">Bill No.: {billNo}</span>
-          </div>
-
-          <div className="receipt-rule" />
-
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Item</th>
-                <th scope="col" className="receipt-center">Qty.</th>
-                <th scope="col" className="receipt-right receipt-number">Price</th>
-                <th scope="col" className="receipt-right receipt-number">Amount</th>
-              </tr>
-            </thead>
-            <tbody>
-              {order.items.map(ci => {
-                const unitBase = ci.menuItem.price;
-                return (
-                  <tr key={ci.menuItem.id}>
-                    <td>{ci.menuItem.name}</td>
-                    <td className="receipt-center">{ci.quantity}</td>
-                    <td className="receipt-right receipt-number">{rupee(unitBase)}</td>
-                    <td className="receipt-right receipt-number">{rupee(unitBase * ci.quantity)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-
-          <div className="receipt-rule" />
-
-          <table>
-            <tbody>
-              <tr>
-                <td>Total Qty: {totalQty}</td>
-                <td className="receipt-right">Sub Total</td>
-                <td className="receipt-right receipt-number">{fmt(base)}</td>
-              </tr>
-              {tax.gstEnabled && <>
-                <tr><td /><td className="receipt-right">CGST (2.5%)</td><td className="receipt-right receipt-number">{fmt(tax.cgstAmount)}</td></tr>
-                <tr><td /><td className="receipt-right">SGST (2.5%)</td><td className="receipt-right receipt-number">{fmt(tax.sgstAmount)}</td></tr>
-              </>}
-              {order.discount > 0 && <tr><td /><td className="receipt-right">Discount</td><td className="receipt-right">-{fmt(order.discount)}</td></tr>}
-              {Math.abs(roundOff) >= 0.005 && <tr><td /><td className="receipt-right">Round off</td><td className="receipt-right">{roundOff > 0 ? '+' : ''}{fmt(roundOff)}</td></tr>}
-              {/* C-06 FIX: show parcel charges as a separate line item */}
-              {parcelCharges > 0 && (
+            <div className="receipt-rule receipt-dashed" />
+            <table>
+              <thead>
                 <tr>
-                  <td />
-                  <td className="receipt-right">Parcel Charges</td>
-                  <td className="receipt-right receipt-number">{rupee(parcelCharges)}</td>
+                  <th scope="col">Item</th>
+                  <th scope="col" className="receipt-center">Special Note</th>
+                  <th scope="col" className="receipt-right receipt-number">Qty.</th>
                 </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {order.items.map(ci => (
+                  <tr key={ci.menuItem.id} className="receipt-bold">
+                    <td>{ci.menuItem.name}</td>
+                    <td className="receipt-center receipt-small">{ci.notes || '--'}</td>
+                    <td className="receipt-right">{ci.quantity}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
 
-          <div className="receipt-rule receipt-strong-rule" />
-          <div className="receipt-total">
-            <span>Grand Total</span>
-            <span className="receipt-number">₹{rupee(order.total)}</span>
-          </div>
-          <div className="receipt-rule receipt-strong-rule" />
+            {/* Divider between KOT and Bill */}
+            <div className="receipt-rule receipt-dashed receipt-kot-divider" />
 
-          {order.paymentType && order.paymentType !== 'unpaid' && (
-            <p className="receipt-small">{PAYMENT_LABELS[order.paymentType] || order.paymentType}</p>
-          )}
-          {order.paymentType === 'part_payment' && order.paymentBreakdown && (
-            <div className="receipt-small receipt-payment-split">
-              {order.paymentBreakdown.cash > 0 && <p>Cash: ₹{rupee(order.paymentBreakdown.cash)}</p>}
-              {order.paymentBreakdown.upi  > 0 && <p>UPI:  ₹{rupee(order.paymentBreakdown.upi)}</p>}
-              {order.paymentBreakdown.card > 0 && <p>Card: ₹{rupee(order.paymentBreakdown.card)}</p>}
+            {/* PAID BILL */}
+            {order.pendingSync && (
+              <div className="receipt-heading receipt-provisional">
+                <p className="receipt-small">PROVISIONAL - OFFLINE</p>
+                <p className="receipt-small">Not a final GST bill</p>
+              </div>
+            )}
+            <div className="receipt-heading">
+              <p className="receipt-title">PAID</p>
+              <p className="receipt-title">{CAFE.name}</p>
+              <p className="receipt-address">{CAFE.address}</p>
+              <p className="receipt-address">GST No: {CAFE.gst}</p>
+              <p className="receipt-address">FSSAI No: {CAFE.fssai}</p>
             </div>
-          )}
 
-          <div className="receipt-rule receipt-dashed" />
-          <p className="receipt-footer">Thank You &amp; Visit Again...!!!</p>
+            <div className="receipt-rule" />
+
+            <div className="receipt-small receipt-meta-line">
+              <span className="receipt-bold">Name: </span>
+              <span>{order.customerName || ''}</span>
+            </div>
+
+            <div className="receipt-rule" />
+
+            <div className="receipt-meta receipt-small">
+              <span>Date: {dateStr}</span>
+              <span className="receipt-right receipt-bold">{orderLabel}</span>
+            </div>
+            <div className="receipt-small receipt-meta-line">{timeStr}</div>
+            <div className="receipt-meta receipt-small">
+              <span>Cashier: {cashierName}</span>
+              <span className="receipt-right">Bill No.: {billNo}</span>
+            </div>
+
+            <div className="receipt-rule" />
+
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Item</th>
+                  <th scope="col" className="receipt-center">Qty.</th>
+                  <th scope="col" className="receipt-right receipt-number">Price</th>
+                  <th scope="col" className="receipt-right receipt-number">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {order.items.map(ci => {
+                  const unitBase = ci.menuItem.price;
+                  return (
+                    <tr key={ci.menuItem.id}>
+                      <td>{ci.menuItem.name}</td>
+                      <td className="receipt-center">{ci.quantity}</td>
+                      <td className="receipt-right receipt-number">{rupee(unitBase)}</td>
+                      <td className="receipt-right receipt-number">{rupee(unitBase * ci.quantity)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+
+            <div className="receipt-rule" />
+
+            <table>
+              <tbody>
+                <tr>
+                  <td>Total Qty: {totalQty}</td>
+                  <td className="receipt-right">Sub Total</td>
+                  <td className="receipt-right receipt-number">{fmt(base)}</td>
+                </tr>
+                {tax.gstEnabled && <>
+                  <tr><td /><td className="receipt-right">CGST (2.5%)</td><td className="receipt-right receipt-number">{fmt(tax.cgstAmount)}</td></tr>
+                  <tr><td /><td className="receipt-right">SGST (2.5%)</td><td className="receipt-right receipt-number">{fmt(tax.sgstAmount)}</td></tr>
+                </>}
+                {order.discount > 0 && <tr><td /><td className="receipt-right">Discount</td><td className="receipt-right">-{fmt(order.discount)}</td></tr>}
+                {Math.abs(roundOff) >= 0.005 && <tr><td /><td className="receipt-right">Round off</td><td className="receipt-right">{roundOff > 0 ? '+' : ''}{fmt(roundOff)}</td></tr>}
+                {/* C-06 FIX: show parcel charges as a separate line item */}
+                {parcelCharges > 0 && (
+                  <tr>
+                    <td />
+                    <td className="receipt-right">Parcel Charges</td>
+                    <td className="receipt-right receipt-number">{rupee(parcelCharges)}</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+
+            <div className="receipt-rule receipt-strong-rule" />
+            <div className="receipt-total">
+              <span>Grand Total</span>
+              <span className="receipt-number">₹{rupee(order.total)}</span>
+            </div>
+            <div className="receipt-rule receipt-strong-rule" />
+
+            {order.paymentType && order.paymentType !== 'unpaid' && (
+              <p className="receipt-small">{PAYMENT_LABELS[order.paymentType] || order.paymentType}</p>
+            )}
+            {order.paymentType === 'part_payment' && order.paymentBreakdown && (
+              <div className="receipt-small receipt-payment-split">
+                {order.paymentBreakdown.cash > 0 && <p>Cash: ₹{rupee(order.paymentBreakdown.cash)}</p>}
+                {order.paymentBreakdown.upi  > 0 && <p>UPI:  ₹{rupee(order.paymentBreakdown.upi)}</p>}
+                {order.paymentBreakdown.card > 0 && <p>Card: ₹{rupee(order.paymentBreakdown.card)}</p>}
+              </div>
+            )}
+
+            <footer className="receipt-ending">
+              <div className="receipt-rule receipt-dashed" />
+              <p className="receipt-footer">Thank You &amp; Visit Again...!!!</p>
+            </footer>
+          </div>
         </div>
       </div>
     </div>
