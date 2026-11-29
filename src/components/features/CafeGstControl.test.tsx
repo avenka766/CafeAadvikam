@@ -48,23 +48,33 @@ describe('Cafe GST display and receipts', () => {
     const html = renderToStaticMarkup(<Receipt order={order} onClose={() => {}} />);
     expect(html).toContain('CGST (2.5%)');
     expect(html).toContain('SGST (2.5%)');
-    expect(html).toContain('Additional GST (5%)');
-    expect(html).toContain('>5.00<');
+    expect(html).not.toMatch(/(?:Additional|Total) GST/);
+    expect(html).not.toContain('>5.00<');
     expect(html).toContain('>2.50<');
     expect(html).toContain('₹105');
     expect(html).not.toContain('>95<');
   });
+  it('shows only the split tax and the stored payable for the reported bill', () => {
+    const html = renderToStaticMarkup(<Receipt order={{
+      ...order, orderNumber: 13245, subtotal: 1050, total: 1103,
+      items: [{ ...order.items[0], menuItem: { ...order.items[0].menuItem, price: 1050 } }],
+      gstAmount: 52.5, cgstAmount: 26.25, sgstAmount: 26.25,
+    }} onClose={() => {}} />);
+    expect(html.match(/>26\.25</g)).toHaveLength(2);
+    expect(html).not.toMatch(/(?:Additional|Total) GST|>52\.50</);
+    expect(html).toMatch(/1,?103/);
+  });
   it('prints parcel charges separately without adding GST to them', () => {
     const html = renderToStaticMarkup(<Receipt order={{ ...order, parcelCharges: 10, ...calculateCafeGst(100, 0, 10) }} onClose={() => {}} />);
     expect(html).toContain('₹115');
-    expect(html).toContain('>5.00<');
+    expect(html).not.toContain('>5.00<');
     expect(html).toContain('>2.50<');
     expect(html).not.toContain('>5.50<');
   });
   it('does not print tax on disabled or historical bills', () => {
     const off = renderToStaticMarkup(<Receipt order={{ ...order, ...calculateCafeGst(100, 0, 0, false) }} onClose={() => {}} />);
     expect(off).not.toContain('CGST (2.5%)');
-    expect(off).toContain('>Off<');
+    expect(off).not.toContain('SGST (2.5%)');
     expect(off).toContain('₹100');
     const old = renderToStaticMarkup(<Receipt order={{ ...order, total: 100, gstEnabled: undefined, gstRate: undefined, gstAmount: undefined, cgstAmount: undefined, sgstAmount: undefined }} onClose={() => {}} />);
     expect(old).not.toContain('CGST (2.5%)');

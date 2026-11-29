@@ -216,9 +216,7 @@ table{width:100%;border-collapse:collapse}td{padding:1px 2px;vertical-align:top}
               {tax.gstEnabled && <>
                 <tr><td /><td className="text-right">CGST (2.5%)</td><td className="text-right tabular-nums pl-3">{fmt(tax.cgstAmount)}</td></tr>
                 <tr><td /><td className="text-right">SGST (2.5%)</td><td className="text-right tabular-nums pl-3">{fmt(tax.sgstAmount)}</td></tr>
-                <tr><td /><td className="text-right">Additional GST (5%)</td><td className="text-right tabular-nums pl-3">{fmt(tax.gstAmount)}</td></tr>
               </>}
-              {order.gstRate === 0 && <tr><td /><td className="text-right">GST</td><td className="text-right">Off</td></tr>}
               {order.discount > 0 && <tr><td /><td className="text-right">Discount</td><td className="text-right">-{fmt(order.discount)}</td></tr>}
               {Math.abs(roundOff) >= 0.005 && <tr><td /><td className="text-right">Round off</td><td className="text-right">{roundOff > 0 ? '+' : ''}{fmt(roundOff)}</td></tr>}
               {/* C-06 FIX: show parcel charges as a separate line item */}
