@@ -42,7 +42,8 @@ describe('Stock and GRN Excel workbooks', () => {
       created_by: 'Stock', lines: purchase.lines.map(({ name, unit }) => ({ name, unit, quantity: 1, before: 3, after: 2 })) }] };
     const [opening, outward] = stockSheets(stock, '2026-11-13');
     expect(opening.rows.map(row => row[4])).toEqual(['Below minimum', 'Above maximum']);
-    expect(outward.rows.map(row => row.slice(1, 6))).toEqual([
+    expect(outward.rows.map(row => row[0])).toEqual([1,1]);
+    expect(outward.rows.map(row => row.slice(2, 7))).toEqual([
       ['Sweets', 'Mysore Pak', 'Sugar', 1, 'kg'], ['Sweets', 'Mysore Pak', 'Flour', 1, 'kg'],
     ]);
   });
@@ -59,8 +60,12 @@ describe('Stock and GRN Excel workbooks', () => {
         lines: [{ name: 'Sugar', unit: 'kg', quantity: 1, before: 1, after: 0 }] },
     ] };
     const [,outward,current] = stockSheets(stock,'2026-11-14');
-    expect(outward.rows[0].slice(9,14)).toEqual(['MC-PUFF','11:30 IST',3,1,'from-cards']);
-    expect(outward.rows[1].slice(9,14)).toEqual(['','11:31 IST',1,0,'from-stock']);
+    expect(outward.headings).not.toContain('Issue Reference');
+    expect(outward.rows.every(row => row.length === outward.headings.length)).toBe(true);
+    expect(outward.rows[0][1]).toBe('MC-PUFF');
+    expect(outward.rows[0].slice(10,13)).toEqual(['11:30 IST',3,1]);
+    expect(outward.rows[1][1]).toBe('');
+    expect(outward.rows[1].slice(10,13)).toEqual(['11:31 IST',1,0]);
     expect(current.rows).toEqual([[1,'Sugar',0,'kg',4,20,'Below minimum']]);
 
     const { utils, write } = await import('xlsx');
@@ -71,6 +76,25 @@ describe('Stock and GRN Excel workbooks', () => {
     const file = { name:'Stock-Import-Template.xlsx', size:bytes.byteLength, arrayBuffer:async () => bytes } as File;
     expect(await readMaterialWorkbook(file,'stock')).toEqual([
       { name:'Sugar',unit:'kg',quantity:0,minimum:4,maximum:20,expected:0 },
+    ]);
+  });
+
+  it('keeps later extra materials under the original Root Card and serial', () => {
+    const issue = { section: 'Production', recipe: 'Veg Puff', reason: 'Production release', created_by: 'Stock' };
+    const material = { name: 'Sugar', quantity: 1, unit: 'kg', before: 3, after: 2 };
+    const data: StockData = { materials: [], opening: [], outward: [
+      { ...issue, id: 'extra', created_at: '2026-11-14T08:00:00Z', reason: 'Extra material',
+        lines: [{ ...material, name: 'Flour', production_card: '1' }] },
+      { ...issue, id: 'release-2', created_at: '2026-11-14T07:00:00Z',
+        lines: [{ ...material, name: 'Salt', production_card: '2' }] },
+      { ...issue, id: 'release-1', created_at: '2026-11-14T06:00:00Z',
+        lines: [{ ...material, production_card: '1' }, { ...material, name: 'Butter', production_card: '1' }] },
+    ] };
+    const [,report] = stockSheets(data,'2026-11-14');
+    expect(report.headings.slice(0,2)).toEqual(['Sl. No.','Root Card']);
+    expect(report.rows.map(row => [row[0],row[1],row[4],row[8]])).toEqual([
+      [1,'1','Sugar','Production release'],[1,'1','Butter','Production release'],[1,'1','Flour','Extra material'],
+      [2,'2','Salt','Production release'],
     ]);
   });
 

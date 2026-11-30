@@ -14,19 +14,33 @@ export function stockImportSheet(materials: StockData['materials']): MaterialShe
 
 export const supplierHeadings = ['Supplier Name', 'RM Item Name', 'UOM', 'Price', 'Preferred', 'Contact Name', 'Phone', 'Email', 'Address'];
 
+function outwardSheet(outward: StockData['outward']): MaterialSheet {
+  const groups = new Map<string, Cell[][]>();
+  const batches = [...outward].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  for (const batch of batches) for (const line of batch.lines) {
+    const card = [line.production_card, line.combined_card, line.item_card, line.order_card]
+      .map(value => String(value ?? '').trim()).find(Boolean) ?? '';
+    const key = card ? 'card:' + card : 'issue:' + batch.id;
+    const rows = groups.get(key) ?? [];
+    rows.push([card, batch.section, batch.recipe, line.name, line.quantity, line.unit, displayDate(batch.created_at),
+      batch.reason, batch.created_by, displayCapturedAt(batch.created_at), line.before ?? '', line.after ?? '',
+      line.production_batches ?? '', line.production_output_qty ?? '', line.production_output_unit ?? '']);
+    groups.set(key, rows);
+  }
+  return {
+    name: 'Outward',
+    headings: ['Sl. No.', 'Root Card', 'Section Name', 'Production Item Name', 'RM Item Name', 'Qty', 'UOM',
+      'Issue Date', 'Reason', 'Issued By', 'Issue Time (IST)', 'Stock Before', 'Stock After',
+      'Production Batches', 'Production Output Qty', 'Production Output UOM'],
+    rows: [...groups.values()].flatMap((rows, index) => rows.map(row => [index + 1, ...row])),
+  };
+}
+
 export function stockSheets(data: StockData, date: string): MaterialSheet[] {
   return [
     { name: 'Opening Stock', headings: ['Sl. No.', 'Item Name', 'Qty', 'UOM', 'Minimum or Maximum Status', 'Minimum', 'Maximum', 'Opening Date', 'Captured At'],
       rows: data.opening.map((item, i) => [i + 1, item.name, item.quantity, item.unit, stockStatus(item), item.minimum ?? 0, item.maximum ?? '', displayDate(date), displayCapturedAt(item.captured_at)]) },
-    { name: 'Outward',
-      headings: ['Sl. No.', 'Section Name', 'Production Item Name', 'RM Item Name', 'Qty', 'UOM', 'Issue Date', 'Reason',
-        'Issued By', 'Root Card', 'Issue Time (IST)', 'Stock Before', 'Stock After', 'Issue Reference', 'Production Batches', 'Production Output Qty', 'Production Output UOM'],
-      rows: data.outward.flatMap(batch => batch.lines.map(line => [
-        batch.section, batch.recipe, line.name, line.quantity, line.unit, displayDate(batch.created_at), batch.reason,
-        batch.created_by, line.production_card ?? line.combined_card ?? line.item_card ?? line.order_card ?? '', displayCapturedAt(batch.created_at),
-        line.before ?? '', line.after ?? '', batch.id, line.production_batches ?? '',
-        line.production_output_qty ?? '', line.production_output_unit ?? '',
-      ])).map((row, i) => [i + 1, ...row]) },
+    outwardSheet(data.outward),
     { name: 'Current Stock', headings: ['Sl. No.', 'RM Item Name', 'Available Qty', 'UOM', 'Minimum', 'Maximum', 'Stock Status'],
       rows: data.materials.map((item, i) => [
         i + 1, item.name, item.quantity, item.unit, item.minimum ?? 0, item.maximum ?? '', stockStatus(item),

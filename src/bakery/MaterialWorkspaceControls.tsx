@@ -151,8 +151,8 @@ function cellSortValue(value: SortValue): string | number | null {
   return text;
 }
 
-export function MaterialTable({ headings, rows, sortValues, empty, label }: {
-  headings: string[]; rows: ReactNode[][]; sortValues?: SortValue[][]; empty: string; label: string;
+export function MaterialTable({ headings, rows, sortValues, empty, label, groupColumn }: {
+  headings: string[]; rows: ReactNode[][]; sortValues?: SortValue[][]; empty: string; label: string; groupColumn?: number;
 }) {
   const [page, setPage] = useState(0);
   const [sort, setSort] = useState<{ column: number; direction: 'ascending' | 'descending' }>();
@@ -171,8 +171,17 @@ export function MaterialTable({ headings, rows, sortValues, empty, label }: {
     setSort(current => ({ column, direction: current?.column === column && current.direction === 'ascending' ? 'descending' : 'ascending' }));
     setPage(0);
   };
-  const count = Math.max(1, Math.ceil(rows.length / 25));
+  const groups = new Map<ReactNode, typeof ordered>();
+  for (const row of ordered) {
+    const key = groupColumn === undefined ? row.index : row.cells[groupColumn];
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  const groupCount = groups.size;
+  const count = Math.max(1, Math.ceil(groupCount / 25));
   const shownPage = Math.min(page, count - 1);
+  const visible = [...groups.values()].slice(shownPage * 25, (shownPage + 1) * 25).flat();
   if (!rows.length) return <div className="flex items-center gap-3 rounded-lg border border-dashed px-4 py-7 text-sm text-muted-foreground">
     <PackageOpen className="size-5" />{empty}
   </div>;
@@ -191,14 +200,14 @@ export function MaterialTable({ headings, rows, sortValues, empty, label }: {
             </th>;
           })}</tr>
         </thead>
-        <tbody>{ordered.slice(shownPage * 25, (shownPage + 1) * 25).map(({ cells, index }) =>
+        <tbody>{visible.map(({ cells, index }) =>
           <tr key={index} className="border-t odd:bg-card even:bg-muted/30">
             {cells.map((cell, column) => <td key={column} className="px-3 py-2.5 align-top">{cell}</td>)}
           </tr>)}</tbody>
       </table>
     </div>
     {count > 1 && <div className="flex flex-wrap items-center justify-end gap-2 text-sm text-muted-foreground">
-      <span>{shownPage * 25 + 1}–{Math.min((shownPage + 1) * 25, rows.length)} of {rows.length}</span>
+      <span>{shownPage * 25 + 1}–{Math.min((shownPage + 1) * 25, groupCount)} of {groupCount}{groupColumn !== undefined ? ' groups' : ''}</span>
       <Button type="button" variant="outline" size="sm" disabled={shownPage === 0} onClick={() => setPage(shownPage - 1)}>Previous</Button>
       <Button type="button" variant="outline" size="sm" disabled={shownPage === count - 1} onClick={() => setPage(shownPage + 1)}>Next</Button>
     </div>}
@@ -247,10 +256,12 @@ export function WorkbookImport({ kind, busy, instruction, download, upload }: {
 
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 
-export function ReportSection({ sheet, empty }: { sheet: MaterialSheet; empty: string }) {
+export function ReportSection({ sheet, empty, groupColumn }: { sheet: MaterialSheet; empty: string; groupColumn?: number }) {
   const [search, setSearch] = useState('');
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const filtered = sheet.rows.filter(row => terms.every(term => row.some(cell => String(cell).toLowerCase().includes(term))));
+  const matches = sheet.rows.filter(row => terms.every(term => row.some(cell => String(cell).toLowerCase().includes(term))));
+  const matchGroups = new Set(groupColumn === undefined ? [] : matches.map(row => row[groupColumn]));
+  const filtered = groupColumn === undefined ? matches : sheet.rows.filter(row => matchGroups.has(row[groupColumn]));
   const rows = filtered.map(row => row.map((cell, index) => sheet.currency?.includes(index) && typeof cell === 'number' ? inr.format(cell) : cell));
   const print = () => {
     const frame = document.createElement('iframe');
@@ -291,7 +302,7 @@ export function ReportSection({ sheet, empty }: { sheet: MaterialSheet; empty: s
         <Button type="button" variant="outline" disabled={!rows.length} onClick={print}>Print / Save PDF</Button>
       </div>
     </div>
-    <MaterialTable key={search} label={sheet.name} headings={sheet.headings} rows={rows} sortValues={filtered} empty={terms.length && sheet.rows.length ? 'No report rows match your search.' : empty} />
+    <MaterialTable key={search} label={sheet.name} headings={sheet.headings} rows={rows} sortValues={filtered} groupColumn={groupColumn} empty={terms.length && sheet.rows.length ? 'No report rows match your search.' : empty} />
   </section>;
 }
 

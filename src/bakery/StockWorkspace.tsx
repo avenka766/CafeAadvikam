@@ -60,7 +60,7 @@ export default function StockWorkspace() {
       </section>
       {!loading && !readError && sheets && <ReportSection key="opening" sheet={sheets[0]} empty="No opening balance was captured for this date. Snapshots are recorded at midnight India time." />}
     </>}
-    {!loading && !readError && sheets && tab === 'Outward Report' && <ReportSection key="outward" sheet={sheets[1]} empty="No material issues were recorded during this date range." />}
+    {!loading && !readError && sheets && tab === 'Outward Report' && <ReportSection key="outward" sheet={sheets[1]} groupColumn={0} empty="No material issues were recorded during this date range." />}
     {productionTab && production.error && <div role="alert" className={panelClass}>{production.error} <Button variant="outline" onClick={() => void production.refresh()}>Retry</Button></div>}
     {productionTab && !production.data && !production.error && <p role="status">Loading orders and root cards…</p>}
     {data && production.data && tab === 'Orders' && <StockProductionOrders orders={production.data.orders} materials={data.materials}
