@@ -39,6 +39,8 @@ it('shows a submitted PO in both dashboards and enables conversion only after Ow
     return { data: { orders: [order], receipts: [], materials: [
       { id: 'flour', name: 'Flour', unit: 'kg', quantity: 3, minimum: 5, maximum: 20 },
       { id: 'sugar', name: 'Sugar', unit: 'kg', quantity: 1, minimum: 5, maximum: 10 },
+      { id: 'oil', name: 'Oil', unit: 'ltr', quantity: 0, minimum: 0, maximum: null },
+      { id: 'rice', name: 'Rice', unit: 'kg', quantity: 5, minimum: 5, maximum: null },
     ], suppliers: [], catalogue: [] }, error: null };
   });
 
@@ -59,8 +61,15 @@ it('shows a submitted PO in both dashboards and enables conversion only after Ow
     expect(host.textContent).toContain('Awaiting Owner');
     expect(button('Convert to GRN')).toBeUndefined();
     expect(host.textContent).toContain('Low-stock PO suggestions');
+    const suggestions = Array.from(host.querySelectorAll('section')).find(section =>
+      section.querySelector('h2')?.textContent === 'Low-stock PO suggestions');
+    const suggestionRows = Array.from(suggestions?.querySelectorAll('tbody tr') ?? []);
+    expect(suggestionRows.find(row => row.textContent?.includes('Oil'))?.textContent).toContain('Out of stock');
+    expect(suggestionRows.find(row => row.textContent?.includes('Rice'))?.textContent).toContain('At minimum');
     expect(host.textContent).toContain('PO-000007 · Pending approval');
-    await click('Create PO');
+    await act(async () => {
+      suggestionRows.find(row => row.textContent?.includes('Flour'))?.querySelector('button')?.click();
+    });
     expect(host.querySelector<HTMLInputElement>('form input[type="number"]')?.value).toBe('17');
 
     await show('/bakery/grn?tab=GRN+Report', 'grn');

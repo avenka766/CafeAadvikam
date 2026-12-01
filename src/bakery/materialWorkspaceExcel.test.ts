@@ -40,8 +40,10 @@ describe('Stock and GRN Excel workbooks', () => {
       { name: 'Flour', quantity: 15, unit: 'kg', minimum: 2, maximum: 12, captured_at: '2026-11-12T18:30:00Z' },
     ], outward: [{ id: 'issue', section: 'Sweets', recipe: 'Mysore Pak', reason: 'Production', created_at: receipt.created_at,
       created_by: 'Stock', lines: purchase.lines.map(({ name, unit }) => ({ name, unit, quantity: 1, before: 3, after: 2 })) }] };
-    const [opening, outward] = stockSheets(stock, '2026-11-13');
-    expect(opening.rows.map(row => row[4])).toEqual(['Below minimum', 'Above maximum']);
+    const [opening, outward] = stockSheets(stock);
+    expect(opening.rows.map(row => row[4])).toEqual(['Above maximum', 'Below minimum']);
+    expect(opening.headings).not.toContain('Opening Date');
+    expect(opening.headings).not.toContain('Captured At');
     expect(outward.rows.map(row => row[0])).toEqual([1,1]);
     expect(outward.rows.map(row => row.slice(2, 7))).toEqual([
       ['Sweets', 'Mysore Pak', 'Sugar', 1, 'kg'], ['Sweets', 'Mysore Pak', 'Flour', 1, 'kg'],
@@ -59,7 +61,7 @@ describe('Stock and GRN Excel workbooks', () => {
         created_at: '2026-11-14T06:01:00Z', created_by: 'Stock',
         lines: [{ name: 'Sugar', unit: 'kg', quantity: 1, before: 1, after: 0 }] },
     ] };
-    const [,outward,current] = stockSheets(stock,'2026-11-14');
+    const [,outward,current] = stockSheets(stock);
     expect(outward.headings).not.toContain('Issue Reference');
     expect(outward.rows.every(row => row.length === outward.headings.length)).toBe(true);
     expect(outward.rows[0][1]).toBe('MC-PUFF');
@@ -90,7 +92,7 @@ describe('Stock and GRN Excel workbooks', () => {
       { ...issue, id: 'release-1', created_at: '2026-11-14T06:00:00Z',
         lines: [{ ...material, production_card: '1' }, { ...material, name: 'Butter', production_card: '1' }] },
     ] };
-    const [,report] = stockSheets(data,'2026-11-14');
+    const [,report] = stockSheets(data);
     expect(report.headings.slice(0,2)).toEqual(['Sl. No.','Root Card']);
     expect(report.rows.map(row => [row[0],row[1],row[4],row[8]])).toEqual([
       [1,'1','Sugar','Production release'],[1,'1','Butter','Production release'],[1,'1','Flour','Extra material'],

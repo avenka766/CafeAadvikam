@@ -38,11 +38,18 @@ function outwardSheet(outward: StockData['outward']): MaterialSheet {
   };
 }
 
-export function stockSheets(data: StockData, date: string): MaterialSheet[] {
+export function openingStockSheet(opening: StockData['opening']): MaterialSheet {
+  const byCategory = [...opening].sort((a, b) => (a.category || 'Uncategorized').localeCompare(b.category || 'Uncategorized')
+    || a.name.localeCompare(b.name));
+  return { name: 'Opening Stock',
+    headings: ['Sl. No.', 'Item Name', 'Qty', 'UOM', 'Minimum or Maximum Status', 'Minimum', 'Maximum', ...stockPackagingHeadings],
+    rows: byCategory.map((item, i) => [i + 1, item.name, item.quantity, item.unit, stockStatus(item), item.minimum ?? 0, item.maximum ?? '',
+      item.packet_size ?? '', item.packet_unit ?? '', item.quantity, item.category || 'Uncategorized']) };
+}
+
+export function stockSheets(data: StockData): MaterialSheet[] {
   return [
-    { name: 'Opening Stock', headings: ['Sl. No.', 'Item Name', 'Qty', 'UOM', 'Minimum or Maximum Status', 'Minimum', 'Maximum', 'Opening Date', 'Captured At', ...stockPackagingHeadings],
-      rows: data.opening.map((item, i) => [i + 1, item.name, item.quantity, item.unit, stockStatus(item), item.minimum ?? 0, item.maximum ?? '', displayDate(date), displayCapturedAt(item.captured_at),
-        item.packet_size ?? '', item.packet_unit ?? '', item.quantity, item.category ?? '']) },
+    openingStockSheet(data.opening),
     outwardSheet(data.outward),
     { name: 'Current Stock', headings: ['Sl. No.', 'RM Item Name', 'Available Qty', 'UOM', 'Minimum', 'Maximum', 'Stock Status', ...stockPackagingHeadings],
       rows: data.materials.map((item, i) => [

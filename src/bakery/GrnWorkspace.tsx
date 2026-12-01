@@ -56,11 +56,12 @@ export default function GrnWorkspace({ ownerApprovals = false }: { ownerApproval
   const approved = data?.orders.filter(order => order.status === 'approved') ?? [];
   const coveringOrder = new Map(openOrders.filter(order => order.status !== 'rejected')
     .flatMap(order => order.lines.map(line => [line.stock_id, order] as const)));
-  const suggestions = data?.materials.filter(item => item.quantity < (item.minimum ?? 0)).map(item => {
+  const suggestions = data?.materials.filter(item => item.quantity <= (item.minimum ?? 0)).map(item => {
     const shortage = Number((Math.max(item.minimum ?? 0, item.maximum ?? 0) - item.quantity).toFixed(6));
     const quantity = /^(pcs?|pieces?|nos?|numbers?)$/i.test(item.unit.trim()) ? Math.ceil(shortage) : shortage;
-    return { item, quantity, order: coveringOrder.get(item.id) };
-  }) ?? [];
+    const level = item.quantity <= 0 ? 'Out of stock' : item.quantity === item.minimum ? 'At minimum' : 'Below minimum';
+    return { item, quantity: quantity > 0 ? quantity : 1, level, order: coveringOrder.get(item.id) };
+  }).sort((a, b) => Number(b.item.quantity <= 0) - Number(a.item.quantity <= 0) || a.item.name.localeCompare(b.item.name)) ?? [];
   const close = () => setEditor(undefined);
   const open = (next: Editor) => { workspace.clearError(); setEditor(next); };
   const currentReview = editor?.kind === 'review' && !canPurchase && <ReviewForm key={editor.order.id}
@@ -135,20 +136,20 @@ export default function GrnWorkspace({ ownerApprovals = false }: { ownerApproval
     {!ownerApprovals && currentReview}
 
     {data && tab === 'Daily PO Report' && canPurchase && <>
-      {suggestions.length > 0 && <section className={panelClass + ' space-y-3'}>
+      <section className={panelClass + ' space-y-3'}>
         <h2 className="font-semibold">Low-stock PO suggestions</h2>
-        <MaterialTable label="Materials below minimum stock" empty="All materials meet their minimum stock level."
-          headings={['Material', 'Available', 'Minimum', 'Suggested Qty', 'UOM', 'Action']}
-          sortValues={suggestions.map(({ item, quantity, order }) => [item.name, item.quantity, item.minimum ?? 0,
-            quantity, item.unit, order ? poNumber(order.number) : 'Create PO'])}
-          rows={suggestions.map(({ item, quantity, order }) => [item.name, item.quantity, item.minimum ?? 0, quantity, item.unit,
+        <MaterialTable label="Materials needing replenishment" empty="No materials are out of stock or at or below minimum."
+          headings={['Material', 'Available', 'Minimum', 'Stock level', 'Suggested Qty', 'UOM', 'Action']}
+          sortValues={suggestions.map(({ item, quantity, level, order }) => [item.name, item.quantity, item.minimum ?? 0,
+            level, quantity, item.unit, order ? poNumber(order.number) : 'Create PO'])}
+          rows={suggestions.map(({ item, quantity, level, order }) => [item.name, item.quantity, item.minimum ?? 0, level, quantity, item.unit,
             order && order.status !== 'draft' ? poNumber(order.number) + ' · ' + statusLabel[order.status]
               : <Button key={item.id} variant="outline" size="sm" disabled={busy || !!readError}
                   onClick={() => open(order ? { kind: 'po', order }
                     : { kind: 'po', order: null, suggestion: { stockId: item.id, quantity } })}>
                   {order ? 'Review ' + poNumber(order.number) : 'Create PO'}
                 </Button>])} />
-      </section>}
+      </section>
       {orderQueue(openOrders, order => {
         if (order.status === 'approved') return receiveAction(order);
         if (order.status === 'submitted') return 'Awaiting Owner';

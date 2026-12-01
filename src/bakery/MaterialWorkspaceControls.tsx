@@ -256,7 +256,9 @@ export function WorkbookImport({ kind, busy, instruction, download, upload }: {
 
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 
-export function ReportSection({ sheet, empty, groupColumn }: { sheet: MaterialSheet; empty: string; groupColumn?: number }) {
+export function ReportSection({ sheet, empty, groupColumn, filters, searchLabel = 'Search report' }: {
+  sheet: MaterialSheet; empty: string; groupColumn?: number; filters?: ReactNode; searchLabel?: string;
+}) {
   const [search, setSearch] = useState('');
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matches = sheet.rows.filter(row => terms.every(term => row.some(cell => String(cell).toLowerCase().includes(term))));
@@ -298,7 +300,8 @@ export function ReportSection({ sheet, empty, groupColumn }: { sheet: MaterialSh
     <div className="flex flex-wrap items-end justify-between gap-3">
       <h2 className="font-semibold">{sheet.name}</h2>
       <div className="flex flex-wrap items-end gap-2">
-        <Field label="Search report"><Input type="search" value={search} onChange={event => setSearch(event.target.value)} /></Field>
+        <Field label={searchLabel}><Input type="search" value={search} onChange={event => setSearch(event.target.value)} /></Field>
+        {filters}
         <Button type="button" variant="outline" disabled={!rows.length} onClick={print}>Print / Save PDF</Button>
       </div>
     </div>
