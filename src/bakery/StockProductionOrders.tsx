@@ -202,6 +202,7 @@ export function StockProductionOrders({ orders, materials, busy, refresh, send, 
   return <div className="space-y-4"><div className="flex flex-wrap items-end justify-between gap-2">
     <div className="space-y-2"><h2 className="font-semibold">Planner orders</h2><WorkspaceTabs tabs={['Matched recipes','Unmatched items'] as const} active={tab} change={setTab}/></div>
     <Button variant="outline" onClick={refresh}>Refresh orders</Button></div>
+    <p className="text-sm text-muted-foreground">Orders awaiting production clear daily at 11:00 PM IST.</p>
     {!groups.size && <p className={panelClass}>{matched ? 'No matched items awaiting production.' : 'No unmatched items in the queue.'}</p>}
     {[...groups].map(([key,sources]) => <ItemGroup key={key} {...{ sources, matched, materials, busy, send, preview }}/>)}
   </div>;
