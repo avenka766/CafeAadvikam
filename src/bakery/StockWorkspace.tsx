@@ -6,9 +6,9 @@ import { useState } from 'react';
 import { Download, Layers3 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { DateFilter, Field, MaterialTable, WorkbookImport, WorkspaceHeader,
+import { DateFilter, Field, MaterialTable, WorkbookImport, WorkspaceHeader, fieldClass,
   panelClass, ReportSection, useMaterialWorkspace } from './MaterialWorkspaceControls';
-import { materialRequest, stockStatus, type StockData } from './materialWorkspace';
+import { materialRequest, stockStatus, type Material, type StockData } from './materialWorkspace';
 import { downloadMaterialWorkbook, stockImportSheet, stockSheets } from './materialWorkspaceExcel';
 
 export default function StockWorkspace() {
@@ -26,9 +26,23 @@ export default function StockWorkspace() {
     await workspace.reload(true);
   }, action === 'production_extra' ? 'Extra deduction recorded against the root card.' : undefined);
   const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('');
+  const [unit, setUnit] = useState('');
+  const [level, setLevel] = useState('');
+  const [availability, setAvailability] = useState('');
   const { data, dates, busy, loading, readError } = workspace;
   const sheets = data && stockSheets(data, dates.from);
-  const visible = data?.materials.filter(item => item.name.toLowerCase().includes(search.trim().toLowerCase())) ?? [];
+  const categoryOf = (item: Pick<Material, 'category'>) => item.category || 'Uncategorized';
+  const inventory = [...(data?.materials ?? []), ...(data?.opening ?? [])];
+  const categories = [...new Set(inventory.map(categoryOf))].sort();
+  const units = [...new Set(inventory.map(item => item.unit))].sort();
+  const matches = (item: Omit<Material, 'id'>) => item.name.toLowerCase().includes(search.trim().toLowerCase())
+    && (!category || categoryOf(item) === category) && (!unit || item.unit === unit)
+    && (!level || stockStatus(item) === level)
+    && (!availability || (availability === 'in' ? item.quantity > 0 : item.quantity <= 0));
+  const visible = data?.materials.filter(matches) ?? [];
+  const opening = data && stockSheets({ ...data, outward: [], materials: [],
+    opening: data.opening.filter(matches).sort((a, b) => categoryOf(a).localeCompare(categoryOf(b)) || a.name.localeCompare(b.name)) }, dates.from)[0];
   const low = data?.materials.filter(item => stockStatus(item) === 'Below minimum').length ?? 0;
   const high = data?.materials.filter(item => stockStatus(item) === 'Above maximum').length ?? 0;
 
@@ -52,13 +66,38 @@ export default function StockWorkspace() {
       <section className={panelClass + ' space-y-3'}>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div><h2 className="font-semibold">Available now</h2><p className="text-sm text-muted-foreground">{data.materials.length} materials · {low} below minimum · {high} above maximum</p></div>
-          <Field label="Find raw material"><Input type="search" placeholder="Search by name" value={search} onChange={event => setSearch(event.target.value)} /></Field>
         </div>
-        <MaterialTable key={search} label="Available raw materials" empty="No raw materials match your search."
-          headings={['Raw material', 'Available', 'UOM', 'Minimum', 'Maximum', 'Stock level']}
-          rows={visible.map(item => [item.name, item.quantity, item.unit, item.minimum ?? 0, item.maximum ?? '—', stockStatus(item)])} />
+        <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <Field label="Find raw material"><Input type="search" placeholder="Search by name" value={search} onChange={event => setSearch(event.target.value)} /></Field>
+          <Field label="Category"><select className={fieldClass} value={category} onChange={event => setCategory(event.target.value)}>
+            <option value="">All categories</option>{categories.map(value => <option key={value}>{value}</option>)}
+          </select></Field>
+          <Field label="Unit"><select className={fieldClass} value={unit} onChange={event => setUnit(event.target.value)}>
+            <option value="">All units</option>{units.map(value => <option key={value}>{value}</option>)}
+          </select></Field>
+          <Field label="Stock level"><select className={fieldClass} value={level} onChange={event => setLevel(event.target.value)}>
+            <option value="">All levels</option>{['Below minimum', 'Normal', 'Above maximum'].map(value => <option key={value}>{value}</option>)}
+          </select></Field>
+          <Field label="Availability"><select className={fieldClass} value={availability} onChange={event => setAvailability(event.target.value)}>
+            <option value="">All materials</option><option value="in">In stock</option><option value="out">Out of stock</option>
+          </select></Field>
+        </div>
+        <div className="flex items-center justify-between">
+          <p className="text-sm text-muted-foreground">{visible.length} matching materials</p>
+          {(search || category || unit || level || availability) && <Button variant="ghost" onClick={() => {
+            setSearch(''); setCategory(''); setUnit(''); setLevel(''); setAvailability('');
+          }}>Clear filters</Button>}
+        </div>
+        {categories.filter(value => visible.some(item => categoryOf(item) === value)).map(value => <details key={value} open className="rounded-lg border p-3">
+          <summary className="cursor-pointer font-medium">{value}</summary>
+          <MaterialTable label={value + ' stock'} empty="No raw materials match your filters."
+            headings={['Raw material', 'Total', 'UOM', 'Packet size', 'Packet UOM', 'Minimum', 'Maximum', 'Stock level']}
+            rows={visible.filter(item => categoryOf(item) === value).map(item => [item.name, item.quantity, item.unit,
+              item.packet_size ?? '', item.packet_unit ?? '', item.minimum ?? 0, item.maximum ?? '-', stockStatus(item)])} />
+        </details>)}
       </section>
-      {!loading && !readError && sheets && <ReportSection key="opening" sheet={sheets[0]} empty="No opening balance was captured for this date. Snapshots are recorded at midnight India time." />}
+      {!loading && !readError && opening && <ReportSection key="opening" sheet={opening} empty={data.opening.length
+        ? 'No opening balances match your filters.' : 'No opening balance was captured for this date. Snapshots are recorded at midnight India time.'} />}
     </>}
     {!loading && !readError && sheets && tab === 'Outward Report' && <ReportSection key="outward" sheet={sheets[1]} groupColumn={0} empty="No material issues were recorded during this date range." />}
     {productionTab && production.error && <div role="alert" className={panelClass}>{production.error} <Button variant="outline" onClick={() => void production.refresh()}>Retry</Button></div>}
@@ -70,7 +109,7 @@ export default function StockWorkspace() {
       submitRecipe={payload => saveProduction('production_extra', payload)}
       submitCustom={payload => workspace.save('issue', { ...payload, section: 'Production', recipe: 'Custom deduction' }, 'Custom deduction recorded.')} />}
     {data && tab === 'Bulk Import' && <WorkbookImport kind="stock" busy={busy || !!readError}
-      instruction="Edit Qty and stock limits in the workbook. Leave Downloaded Qty unchanged for existing materials and blank for new rows."
+      instruction="Edit Qty or enter Total in the stock UOM. Add Packet size, Packet UOM and Category when applicable. Leave Downloaded Qty unchanged for existing materials and blank for new rows."
       download={() => void workspace.run(async () => {
         const latest = await materialRequest<StockData>('stock_read', dates);
         await downloadMaterialWorkbook('Stock-Import-Template.xlsx', [stockImportSheet(latest.materials)]);

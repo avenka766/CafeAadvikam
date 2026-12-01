@@ -66,7 +66,7 @@ describe('Stock and GRN Excel workbooks', () => {
     expect(outward.rows[0].slice(10,13)).toEqual(['11:30 IST',3,1]);
     expect(outward.rows[1][1]).toBe('');
     expect(outward.rows[1].slice(10,13)).toEqual(['11:31 IST',1,0]);
-    expect(current.rows).toEqual([[1,'Sugar',0,'kg',4,20,'Below minimum']]);
+    expect(current.rows).toEqual([[1,'Sugar',0,'kg',4,20,'Below minimum','','',0,'']]);
 
     const { utils, write } = await import('xlsx');
     const template = stockImportSheet(stock.materials);
@@ -75,7 +75,7 @@ describe('Stock and GRN Excel workbooks', () => {
     const bytes = write(book,{type:'array',bookType:'xlsx'}) as ArrayBuffer;
     const file = { name:'Stock-Import-Template.xlsx', size:bytes.byteLength, arrayBuffer:async () => bytes } as File;
     expect(await readMaterialWorkbook(file,'stock')).toEqual([
-      { name:'Sugar',unit:'kg',quantity:0,minimum:4,maximum:20,expected:0 },
+      { name:'Sugar',unit:'kg',quantity:0,minimum:4,maximum:20,expected:0,packet_size:null,packet_unit:null,category:null },
     ]);
   });
 
@@ -109,6 +109,19 @@ describe('Stock and GRN Excel workbooks', () => {
       { name: 'Sugar', quantity: 10, unit: 'kg', minimum: 5, maximum: 25, expected: 8 },
     ]);
     await expect(readMaterialWorkbook(file(['Sugar', 'wrong', 'kg']), 'stock')).rejects.toThrow('Row 2 has an invalid Qty');
+  });
+
+  it('uses the entered stock total and retains the separate packet unit and category', async () => {
+    const { utils, write } = await import('xlsx');
+    const template = stockImportSheet([]);
+    const book = utils.book_new();
+    utils.book_append_sheet(book, utils.aoa_to_sheet([template.headings,
+      ['Tea', 26, 'kg', 2, 20, 8, 500, 'grams', 13, 'Beverages']]), template.name);
+    const file = { name: 'Stock.xlsx', size: 100, arrayBuffer: async () => write(book, { type: 'array', bookType: 'xlsx' }) } as File;
+    expect(await readMaterialWorkbook(file, 'stock')).toEqual([
+      { name: 'Tea', quantity: 13, unit: 'kg', minimum: 2, maximum: 20, expected: 8,
+        packet_size: 500, packet_unit: 'grams', category: 'Beverages' },
+    ]);
   });
 });
 

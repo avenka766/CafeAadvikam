@@ -13,7 +13,8 @@ import { downloadMaterialWorkbook, purchaseSheets, supplierHeadings } from './ma
 
 const GrnAnalyticsTab = lazy(() => import('./GrnAnalyticsTab'));
 type Tab = typeof tabs[number];
-type Editor = { kind: 'po'; order: PurchaseOrder | null } | { kind: 'receive' | 'review'; order: PurchaseOrder };
+type Editor = { kind: 'po'; order: PurchaseOrder | null; suggestion?: { stockId: string; quantity: number } }
+  | { kind: 'receive' | 'review'; order: PurchaseOrder };
 
 function SupplierCatalogue({ data }: { data: PurchaseData }) {
   const [filter, setFilter] = useState('');
@@ -53,9 +54,13 @@ export default function GrnWorkspace({ ownerApprovals = false }: { ownerApproval
   const openOrders = data?.orders.filter(order => order.status !== 'received') ?? [];
   const pending = data?.orders.filter(order => order.status === 'submitted') ?? [];
   const approved = data?.orders.filter(order => order.status === 'approved') ?? [];
-  const preferred = new Set(data?.catalogue.filter(entry => entry.preferred && data.suppliers.some(supplier => supplier.id === entry.supplier_id))
-    .map(entry => entry.stock_id));
-  const unmapped = data?.materials.filter(item => item.quantity < (item.minimum ?? 0) && !preferred.has(item.id)) ?? [];
+  const coveringOrder = new Map(openOrders.filter(order => order.status !== 'rejected')
+    .flatMap(order => order.lines.map(line => [line.stock_id, order] as const)));
+  const suggestions = data?.materials.filter(item => item.quantity < (item.minimum ?? 0)).map(item => {
+    const shortage = Number((Math.max(item.minimum ?? 0, item.maximum ?? 0) - item.quantity).toFixed(6));
+    const quantity = /^(pcs?|pieces?|nos?|numbers?)$/i.test(item.unit.trim()) ? Math.ceil(shortage) : shortage;
+    return { item, quantity, order: coveringOrder.get(item.id) };
+  }) ?? [];
   const close = () => setEditor(undefined);
   const open = (next: Editor) => { workspace.clearError(); setEditor(next); };
   const currentReview = editor?.kind === 'review' && !canPurchase && <ReviewForm key={editor.order.id}
@@ -121,7 +126,8 @@ export default function GrnWorkspace({ ownerApprovals = false }: { ownerApproval
       <DateFilter dates={dates} change={workspace.setDates} refresh={() => void workspace.reload()} loading={loading} />
     </section>}
     {loading && <p role="status" className="text-sm text-muted-foreground">Loading purchase records…</p>}
-    {data && editor?.kind === 'po' && canPurchase && <PurchaseOrderForm key={editor.order?.id ?? 'new'} data={data} order={editor.order} busy={busy || !!readError}
+    {data && editor?.kind === 'po' && canPurchase && <PurchaseOrderForm key={editor.order?.id ?? editor.suggestion?.stockId ?? 'new'} data={data} order={editor.order}
+      suggestion={editor.suggestion} busy={busy || !!readError}
       close={close} save={payload => workspace.save('po_save', payload, payload.status === 'submitted'
         ? 'Purchase order submitted to the Owner for approval.' : 'Purchase order saved as a draft.')} />}
     {data && editor?.kind === 'receive' && canPurchase && <ReceiptForm key={editor.order.id} data={data} order={editor.order} busy={busy || !!readError}
@@ -129,11 +135,20 @@ export default function GrnWorkspace({ ownerApprovals = false }: { ownerApproval
     {!ownerApprovals && currentReview}
 
     {data && tab === 'Daily PO Report' && canPurchase && <>
-      {unmapped.length > 0 && <details className={panelClass + ' text-sm'}>
-        <summary className="cursor-pointer font-medium">{unmapped.length} low-stock materials need a preferred supplier</summary>
-        <p className="mt-2 text-muted-foreground">Add a preferred supplier and price in Suppliers to include these materials in automatic draft POs.</p>
-        <ul className="mt-2 flex flex-wrap gap-2">{unmapped.map(item => <li className="rounded bg-muted px-2 py-1" key={item.id}>{item.name}</li>)}</ul>
-      </details>}
+      {suggestions.length > 0 && <section className={panelClass + ' space-y-3'}>
+        <h2 className="font-semibold">Low-stock PO suggestions</h2>
+        <MaterialTable label="Materials below minimum stock" empty="All materials meet their minimum stock level."
+          headings={['Material', 'Available', 'Minimum', 'Suggested Qty', 'UOM', 'Action']}
+          sortValues={suggestions.map(({ item, quantity, order }) => [item.name, item.quantity, item.minimum ?? 0,
+            quantity, item.unit, order ? poNumber(order.number) : 'Create PO'])}
+          rows={suggestions.map(({ item, quantity, order }) => [item.name, item.quantity, item.minimum ?? 0, quantity, item.unit,
+            order && order.status !== 'draft' ? poNumber(order.number) + ' · ' + statusLabel[order.status]
+              : <Button key={item.id} variant="outline" size="sm" disabled={busy || !!readError}
+                  onClick={() => open(order ? { kind: 'po', order }
+                    : { kind: 'po', order: null, suggestion: { stockId: item.id, quantity } })}>
+                  {order ? 'Review ' + poNumber(order.number) : 'Create PO'}
+                </Button>])} />
+      </section>}
       {orderQueue(openOrders, order => {
         if (order.status === 'approved') return receiveAction(order);
         if (order.status === 'submitted') return 'Awaiting Owner';

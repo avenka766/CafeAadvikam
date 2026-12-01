@@ -4,11 +4,13 @@ import { approvalLabel, displayCapturedAt, displayDate, grnNumber, localDay, poN
 type Cell = string | number;
 export interface MaterialSheet { name: string; headings: string[]; rows: Cell[][]; currency?: number[] }
 export const stockHeadings = ['Item Name', 'Qty', 'UOM', 'Minimum', 'Maximum', 'Downloaded Qty'];
+export const stockPackagingHeadings = ['Packet size', 'Packet UOM', 'Total', 'Category'];
 export function stockImportSheet(materials: StockData['materials']): MaterialSheet {
   return {
     name: 'Raw Material Import',
-    headings: stockHeadings,
-    rows: materials.map(item => [item.name, item.quantity, item.unit, item.minimum ?? 0, item.maximum ?? '', item.quantity]),
+    headings: [...stockHeadings, ...stockPackagingHeadings],
+    rows: materials.map(item => [item.name, item.quantity, item.unit, item.minimum ?? 0, item.maximum ?? '', item.quantity,
+      item.packet_size ?? '', item.packet_unit ?? '', '', item.category ?? '']),
   };
 }
 
@@ -38,12 +40,14 @@ function outwardSheet(outward: StockData['outward']): MaterialSheet {
 
 export function stockSheets(data: StockData, date: string): MaterialSheet[] {
   return [
-    { name: 'Opening Stock', headings: ['Sl. No.', 'Item Name', 'Qty', 'UOM', 'Minimum or Maximum Status', 'Minimum', 'Maximum', 'Opening Date', 'Captured At'],
-      rows: data.opening.map((item, i) => [i + 1, item.name, item.quantity, item.unit, stockStatus(item), item.minimum ?? 0, item.maximum ?? '', displayDate(date), displayCapturedAt(item.captured_at)]) },
+    { name: 'Opening Stock', headings: ['Sl. No.', 'Item Name', 'Qty', 'UOM', 'Minimum or Maximum Status', 'Minimum', 'Maximum', 'Opening Date', 'Captured At', ...stockPackagingHeadings],
+      rows: data.opening.map((item, i) => [i + 1, item.name, item.quantity, item.unit, stockStatus(item), item.minimum ?? 0, item.maximum ?? '', displayDate(date), displayCapturedAt(item.captured_at),
+        item.packet_size ?? '', item.packet_unit ?? '', item.quantity, item.category ?? '']) },
     outwardSheet(data.outward),
-    { name: 'Current Stock', headings: ['Sl. No.', 'RM Item Name', 'Available Qty', 'UOM', 'Minimum', 'Maximum', 'Stock Status'],
+    { name: 'Current Stock', headings: ['Sl. No.', 'RM Item Name', 'Available Qty', 'UOM', 'Minimum', 'Maximum', 'Stock Status', ...stockPackagingHeadings],
       rows: data.materials.map((item, i) => [
         i + 1, item.name, item.quantity, item.unit, item.minimum ?? 0, item.maximum ?? '', stockStatus(item),
+        item.packet_size ?? '', item.packet_unit ?? '', item.quantity, item.category ?? '',
       ]) },
   ];
 }
@@ -106,20 +110,41 @@ export async function readMaterialWorkbook(file: File, kind: 'stock' | 'supplier
   if (!sheet) throw new Error('The workbook is empty.');
   const rows = utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '', raw: true });
   const wanted = kind === 'stock' ? stockHeadings : supplierHeadings;
-  const headings = rows.shift()?.map(cell => String(cell).trim());
+  let headings = rows.shift()?.map(cell => String(cell).trim());
+  if (kind === 'stock' && ['Sl. No.', 'Item Name', 'Qty', 'Packet size', 'UOM', 'Total', 'UOM']
+    .every((heading, i) => headings?.[i] === heading)) {
+    const baselineSheet = book.Sheets['Current Stock'];
+    const baselineRows = baselineSheet
+      ? utils.sheet_to_json<unknown[]>(baselineSheet, { header: 1, defval: '', raw: true })
+      : [];
+    const baselineHeadings = baselineRows.shift();
+    const baseline = new Map<string, unknown[]>();
+    if (baselineHeadings?.slice(0, 6).join('|') === 'Sl. No.|RM Item Name|Available Qty|UOM|Minimum|Maximum') {
+      for (const row of baselineRows) baseline.set(String(row[1] ?? '').trim().toLowerCase(), row);
+    }
+    rows.forEach((row, i) => {
+      if (!row.some(cell => String(cell).trim())) return;
+      const current = baseline.get(String(row[1] ?? '').trim().toLowerCase());
+      rows[i] = [row[1], row[2], row[6], row[8] === '' ? current?.[4] : row[8],
+        row[9] === '' ? current?.[5] : row[9], current?.[2], row[3], row[4], row[5], ''];
+    });
+    headings = [...stockHeadings, ...stockPackagingHeadings];
+  }
   if (!headings || !wanted.every((heading, i) => headings[i] === heading)) {
     throw new Error('The columns do not match the template. Download a fresh copy and keep its headings.');
   }
+  const packaging = kind === 'stock' && stockPackagingHeadings.every((heading, i) => headings[i + stockHeadings.length] === heading);
   const populated = rows.map((cells, index) => ({ cells, number: index + 2 }))
     .filter(({ cells }) => cells.some(cell => String(cell).trim()));
   if (!populated.length || populated.length > 2000) throw new Error('A workbook must contain between 1 and 2,000 data rows.');
+  const seen = new Set<string>();
   return populated.map(({ cells, number }) => {
     const field = (i: number) => String(cells[i] ?? '').trim();
     const numeric = (i: number, optional = false) => {
       const value = field(i);
       if (!value && optional) return null;
       if (!/^-?\d+(?:\.\d+)?$/.test(value) || !Number.isFinite(Number(value))) {
-        throw new Error('Row ' + number + ' has an invalid ' + wanted[i] + '.');
+        throw new Error('Row ' + number + ' has an invalid ' + headings[i] + '.');
       }
       return Number(value);
     };
@@ -128,10 +153,20 @@ export async function readMaterialWorkbook(file: File, kind: 'stock' | 'supplier
       if (!value) throw new Error('Row ' + number + ' requires ' + wanted[i] + '.');
       return value;
     };
-    if (kind === 'stock') return {
-      name: required(0), quantity: numeric(1), unit: required(2), minimum: numeric(3, true) ?? 0,
-      maximum: numeric(4, true), expected: numeric(5, true),
-    };
+    if (kind === 'stock') {
+      const name = required(0);
+      const key = name.toLowerCase();
+      if (seen.has(key)) throw new Error('Row ' + number + ' repeats ' + name + '. Combine the stock totals into one row before importing.');
+      seen.add(key);
+      const result = { name, quantity: (packaging ? numeric(8, true) : null) ?? numeric(1)!,
+        unit: required(2), minimum: numeric(3, true) ?? 0, maximum: numeric(4, true), expected: numeric(5, true) };
+      if (!packaging) return result;
+      const packetSize = numeric(6, true);
+      const packetUnit = field(7);
+      if (packetSize !== null && packetSize <= 0) throw new Error('Row ' + number + ' requires a positive Packet size.');
+      if (Boolean(packetSize) !== Boolean(packetUnit)) throw new Error('Row ' + number + ' requires both Packet size and Packet UOM.');
+      return { ...result, packet_size: packetSize, packet_unit: packetUnit || null, category: field(9) || null };
+    }
     const preferred = field(4).toLowerCase();
     if (!['', 'yes', 'no'].includes(preferred)) throw new Error('Row ' + number + ' must use Yes or No for Preferred.');
     return { supplier: required(0), name: required(1), unit: required(2), price: numeric(3, preferred !== 'yes') ?? 0,

@@ -8,8 +8,9 @@ import { dateKey, poNumber, remainingQuantity, type PurchaseData, type PurchaseO
 type Save<Payload = object> = (payload: Payload) => Promise<boolean>;
 const blankLine = () => ({ key: crypto.randomUUID(), stock_id: '', quantity: '', price: '' });
 
-export function PurchaseOrderForm({ data, order, busy, save, close }: {
-  data: PurchaseData; order: PurchaseOrder | null; busy: boolean; save: Save<{ status: 'draft' | 'submitted'; id?: string;
+export function PurchaseOrderForm({ data, order, suggestion, busy, save, close }: {
+  data: PurchaseData; order: PurchaseOrder | null; suggestion?: { stockId: string; quantity: number };
+  busy: boolean; save: Save<{ status: 'draft' | 'submitted'; id?: string;
     version?: number; supplier_id: string; expected_date: string | null; notes: string;
     rows: Array<{ stock_id: string; unit?: string; quantity: number; price: number }> }>; close: () => void;
 }) {
@@ -17,7 +18,8 @@ export function PurchaseOrderForm({ data, order, busy, save, close }: {
   const [expected, setExpected] = useState(order?.expected_date ?? '');
   const [notes, setNotes] = useState(order?.notes ?? '');
   const [lines, setLines] = useState(() => order?.lines.map(line => ({ ...blankLine(), stock_id: line.stock_id,
-    quantity: String(line.quantity), price: String(line.price) })) ?? [blankLine()]);
+    quantity: String(line.quantity), price: String(line.price) })) ?? [suggestion
+      ? { ...blankLine(), stock_id: suggestion.stockId, quantity: String(suggestion.quantity) } : blankLine()]);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const button = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;

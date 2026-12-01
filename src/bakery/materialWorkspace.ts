@@ -8,6 +8,9 @@ export interface Material {
   quantity: number;
   minimum: number | null;
   maximum: number | null;
+  packet_size?: number | null;
+  packet_unit?: string | null;
+  category?: string | null;
 }
 export interface MaterialLine {
   stock_id: string;

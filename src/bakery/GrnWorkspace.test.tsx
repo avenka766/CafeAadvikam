@@ -36,7 +36,10 @@ it('shows a submitted PO in both dashboards and enables conversion only after Ow
       order = { ...order, status: 'approved', version: 2, reviewed_by: 'Owner' };
       return { data: order, error: null };
     }
-    return { data: { orders: [order], receipts: [], materials: [], suppliers: [], catalogue: [] }, error: null };
+    return { data: { orders: [order], receipts: [], materials: [
+      { id: 'flour', name: 'Flour', unit: 'kg', quantity: 3, minimum: 5, maximum: 20 },
+      { id: 'sugar', name: 'Sugar', unit: 'kg', quantity: 1, minimum: 5, maximum: 10 },
+    ], suppliers: [], catalogue: [] }, error: null };
   });
 
   async function show(path: string, role: string, ownerApprovals = false) {
@@ -55,6 +58,10 @@ it('shows a submitted PO in both dashboards and enables conversion only after Ow
     expect(host.textContent).toContain('Sugar');
     expect(host.textContent).toContain('Awaiting Owner');
     expect(button('Convert to GRN')).toBeUndefined();
+    expect(host.textContent).toContain('Low-stock PO suggestions');
+    expect(host.textContent).toContain('PO-000007 · Pending approval');
+    await click('Create PO');
+    expect(host.querySelector<HTMLInputElement>('form input[type="number"]')?.value).toBe('17');
 
     await show('/bakery/grn?tab=GRN+Report', 'grn');
     expect(button('New PO')).toBeUndefined();
