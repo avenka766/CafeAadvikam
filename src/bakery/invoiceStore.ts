@@ -123,7 +123,7 @@ function friendlyInvoiceWriteError(error: { message?: string; code?: string } | 
   if (/INVOICE_EDIT_WINDOW_EXPIRED/i.test(message)) return 'This GRN is more than 48 hours old and can no longer be edited. Contact an admin if a correction is genuinely needed.';
   if (/INVOICE_NOT_FOUND/i.test(message)) return 'The invoice could not be found. Refresh the invoice list and try again.';
   if (/SUPPLIER_NOT_FOUND/i.test(message)) return 'The selected supplier is no longer active. Choose another supplier.';
-  if (/INVALID_DELIVERY_DATE/i.test(message)) return 'Delivery date can only be today or yesterday.';
+  if (/INVALID_DELIVERY_DATE/i.test(message)) return 'Choose today or one of the previous four days (IST).';
   if (/DUPLICATE_INVOICE_ITEM/i.test(message)) return 'The same item cannot appear more than once in an invoice.';
   if (/INVALID_INVOICE_ITEM|INVALID_INVOICE_LINES/i.test(message)) return 'One or more invoice items contain an invalid name, quantity, unit or rate.';
   if (/STOCK_UNIT_MISMATCH:([^\n]+)/i.test(message)) {

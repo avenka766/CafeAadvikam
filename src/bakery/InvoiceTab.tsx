@@ -902,12 +902,13 @@ export function CreateInvoiceModal({
   }, [sourcePO, lines]);
 
   const today = businessDate();
-  const yesterday = useMemo(() => {
-    const date = new Date(`${today}T12:00:00`);
-    date.setDate(date.getDate() - 1);
+  const oldestDeliveryDate = useMemo(() => {
+    const date = new Date(`${today}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() - 4);
     return date.toISOString().slice(0, 10);
   }, [today]);
-  const minimumDate = editingInvoice && editingInvoice.deliveryDate < yesterday ? editingInvoice.deliveryDate : yesterday;
+  const minimumDate = editingInvoice && editingInvoice.deliveryDate < oldestDeliveryDate
+    ? editingInvoice.deliveryDate : oldestDeliveryDate;
 
   const updateLine = (rowId: string, patch: Partial<InvoiceLineDraft>) => {
     setLines(current => current.map(line => line.rowId === rowId ? { ...line, ...patch } : line));
@@ -1010,9 +1011,12 @@ export function CreateInvoiceModal({
     setLineErrors(nextLineErrors);
     if (!supplierId) { setError('Select a supplier before saving the invoice.'); return null; }
     if (!deliveryDate) { setError('Select a delivery date.'); return null; }
-    const originalOldDate = Boolean(editingInvoice && deliveryDate === editingInvoice.deliveryDate && deliveryDate < yesterday);
+    const originalOldDate = Boolean(editingInvoice && deliveryDate === editingInvoice.deliveryDate);
     if (deliveryDate > today) { setError('Delivery date cannot be in the future.'); return null; }
-    if (deliveryDate < yesterday && !originalOldDate) { setError('Delivery date can only be today or yesterday.'); return null; }
+    if (deliveryDate < oldestDeliveryDate && !originalOldDate) {
+      setError('Choose today or one of the previous four days (IST).');
+      return null;
+    }
     if (Object.keys(nextLineErrors).length > 0) { setError('Correct the highlighted invoice items before saving.'); return null; }
     return normalizedLines;
   };
@@ -1283,7 +1287,7 @@ export function CreateInvoiceModal({
                   onChange={event => { setDeliveryDate(event.target.value); setError(''); }}
                   className="h-11 w-full rounded-xl border border-border bg-background px-3 text-sm font-body focus:outline-none focus:ring-2 focus:ring-primary/30"
                 />
-                <p className="mt-1 text-[10px] font-body text-muted-foreground">New dates are limited to today or yesterday.</p>
+                <p className="mt-1 text-[10px] font-body text-muted-foreground">Choose today or one of the previous four days (IST).</p>
               </div>
 
               <div>
