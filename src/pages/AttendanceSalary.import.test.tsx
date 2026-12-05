@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   saved: { present: true, half: false, woff: false, absent: false, bf: true, lunch: false, dinner: false },
   upsert: vi.fn(),
   download: vi.fn(),
+  salaryRates: vi.fn((_period: { p_year: number; p_month: number }) => ({})),
 }));
 
 vi.mock('@/components/admin/AdminPayrollGate', () => ({ default: ({ children }: PropsWithChildren) => children }));
@@ -30,7 +31,9 @@ vi.mock('@/lib/supabase', () => ({
       select: () => ({ order: async () => ({ data: [] }), eq: () => ({ eq: async () => ({ data: [] }) }) }),
       upsert: mocks.upsert,
     }),
-    rpc: async (name: string) => ({ data: name === 'admin_paid_payroll_snapshots_v1' ? [] : {} }),
+    rpc: async (name: string, period: { p_year: number; p_month: number }) => ({
+      data: name === 'admin_paid_payroll_snapshots_v1' ? [] : name === 'admin_payroll_salary_rates_v1' ? mocks.salaryRates(period) : {},
+    }),
   },
 }));
 
@@ -42,6 +45,30 @@ function toFile(workbook: WorkBook) {
   Object.defineProperty(file, 'arrayBuffer', { value: async () => bytes });
   return file;
 }
+
+it('opens the current month and both previous months across a year boundary', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.setSystemTime(new Date('2027-01-01T00:10:00+05:30'));
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const monthButton = (name: string) => Array.from(host.querySelectorAll('button')).find(el => el.textContent === name);
+  try {
+    await act(async () => root.render(<AttendanceSalary />));
+    expect(monthButton('January 2027')).toBeDefined();
+    expect(monthButton('December 2026')).toBeDefined();
+    expect(monthButton('November 2026')).toBeDefined();
+    await act(async () => monthButton('November 2026')!.click());
+    expect(mocks.salaryRates).toHaveBeenLastCalledWith({ p_year: 2026, p_month: 11 });
+    await act(async () => monthButton('December 2026')!.click());
+    expect(mocks.salaryRates).toHaveBeenLastCalledWith({ p_year: 2026, p_month: 12 });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
 
 it('syncs a selected workbook on demand and includes the changes on the next download', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

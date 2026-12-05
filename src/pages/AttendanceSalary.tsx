@@ -48,6 +48,7 @@ interface Employee {
   payrollYear?: number;
   payrollMonth?: number;
   grossSalary: number;
+  currentGrossSalary?: number;
   salaryAdvance: number;
   uniformDeduction: number;
   otherDeduction: number;
@@ -170,16 +171,13 @@ function getMonthMeta(year: number, month: number) {
   return { daysInMonth, label };
 }
 
-function getTwoMonths() {
+function getRecentMonths() {
   const [year, month] = businessDate().split('-').map(Number);
-  const current = { year, month };
-  let prevMonth = current.month - 1;
-  let prevYear = current.year;
-  if (prevMonth === 0) { prevMonth = 12; prevYear--; }
-  return [
-    { ...current, ...getMonthMeta(current.year, current.month) },
-    { year: prevYear, month: prevMonth, ...getMonthMeta(prevYear, prevMonth) },
-  ];
+  return Array.from({ length: 3 }, (_, offset) => {
+    const date = new Date(Date.UTC(year, month - 1 - offset, 1));
+    const period = { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1 };
+    return { ...period, ...getMonthMeta(period.year, period.month) };
+  });
 }
 
 // ─── DB helpers ───────────────────────────────────────────────────────────────
@@ -249,8 +247,10 @@ async function insertEmployee(emp: Omit<Employee, 'id'> & { id?: string }): Prom
   return dbRowToEmployee(data as Record<string, unknown>);
 }
 
-async function updateEmployee(emp: Employee): Promise<boolean> {
-  const { error } = await supabase.from('employees').update({ name: emp.name, branch: emp.branch, department: emp.department, gross_salary: emp.grossSalary, salary_advance: emp.salaryAdvance, uniform_deduction: emp.uniformDeduction, other_deduction: emp.otherDeduction, account_number: emp.accountNumber || null, bank_name: emp.bankName || null, ifsc_code: emp.ifscCode || null, payment_mode: emp.paymentMode || null, account_holder_name: emp.accountHolderName || null, bank_branch_location: emp.bankBranchLocation || null }).eq('id', emp.id);
+async function updateEmployee(emp: Employee, newSalary?: number): Promise<boolean> {
+  const { error } = await supabase.from('employees').update({ name: emp.name, branch: emp.branch, department: emp.department,
+    ...(newSalary === undefined ? {} : { gross_salary: newSalary }),
+    salary_advance: emp.salaryAdvance, uniform_deduction: emp.uniformDeduction, other_deduction: emp.otherDeduction, account_number: emp.accountNumber || null, bank_name: emp.bankName || null, ifsc_code: emp.ifscCode || null, payment_mode: emp.paymentMode || null, account_holder_name: emp.accountHolderName || null, bank_branch_location: emp.bankBranchLocation || null }).eq('id', emp.id);
   if (error) { console.error('Update employee failed:', error.message); return false; }
   return true;
 }
@@ -966,12 +966,15 @@ function AddEmpModal({ onAdd, onClose, teamNames, fixedTeam }: { onAdd: (e: Empl
   );
 }
 
-function EditEmpModal({ emp, onSave, onClose, teamNames }: { emp: Employee; onSave: (e: Employee) => void; onClose: () => void; teamNames: string[] }) {
+function EditEmpModal({ emp, mayEditSalary, onSave, onClose, teamNames }: {
+  emp: Employee; mayEditSalary: boolean; onSave: (e: Employee) => void; onClose: () => void; teamNames: string[];
+}) {
   useScrollLock(); // N-11: prevent background scroll bleed on iOS
   const [name, setName] = useState(emp.name);
   const [branch, setBranch] = useState<Branch>(emp.branch);
   const [dept, setDept] = useState(emp.department);
-  const [salary, setSalary] = useState(String(emp.grossSalary));
+  const currentSalary = emp.currentGrossSalary ?? emp.grossSalary;
+  const [salary, setSalary] = useState(String(mayEditSalary ? currentSalary : emp.grossSalary));
   const [advance, setAdvance] = useState(String(emp.salaryAdvance));
   const [uniform, setUniform] = useState(String(emp.uniformDeduction));
   const [other, setOther] = useState(String(emp.otherDeduction));
@@ -991,12 +994,19 @@ function EditEmpModal({ emp, onSave, onClose, teamNames }: { emp: Employee; onSa
 
   const handleSave = async () => {
     if (!valid) return;
+    const amount = Number(salary);
+    if (mayEditSalary && (salary.trim() === '' || !Number.isFinite(amount) || amount < 0)) {
+      setSaveError('Enter a valid gross salary.');
+      return;
+    }
+    const newSalary = mayEditSalary && amount !== currentSalary ? amount : undefined;
     const updated: Employee = {
       ...emp,
       name: name.trim(),
       branch,
       department: dept.trim(),
-      grossSalary: Number(salary) || 0,
+      currentGrossSalary: newSalary ?? currentSalary,
+      grossSalary: emp.paidSalary ? emp.grossSalary : newSalary ?? emp.grossSalary,
       salaryAdvance: Number(advance) || 0,
       uniformDeduction: Number(uniform) || 0,
       otherDeduction: Number(other) || 0,
@@ -1008,7 +1018,7 @@ function EditEmpModal({ emp, onSave, onClose, teamNames }: { emp: Employee; onSa
       bankBranchLocation: bankBranchLoc.trim() || undefined,
     };
     setSaving(true); setSaveError('');
-    const ok = await updateEmployee(updated);
+    const ok = await updateEmployee(updated, newSalary);
     setSaving(false);
     if (ok) { onSave(updated); } else { setSaveError('Failed to save — please try again.'); }
   };
@@ -1037,7 +1047,11 @@ function EditEmpModal({ emp, onSave, onClose, teamNames }: { emp: Employee; onSa
             </select>
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Gross Salary (₹)"><input type="number" min="0" className={InputCls()} value={salary} onChange={e => setSalary(e.target.value)} /></Field>
+            <Field label="Gross Salary (₹)"><input type="number" min="0" step="0.01" readOnly={!mayEditSalary}
+              className={InputCls()} value={salary} onChange={e => setSalary(e.target.value)} />
+              <span className="text-xs text-muted-foreground">{mayEditSalary
+                ? 'Changes apply from the current month.' : 'Switch to the current month to change salary.'}</span>
+            </Field>
             <Field label="Salary Advance (₹)"><input type="number" min="0" className={InputCls()} value={advance} onChange={e => setAdvance(e.target.value)} /></Field>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -1885,9 +1899,9 @@ function AttendanceSalaryContent() {
   const [teams, setTeams] = useState<ContractTeam[]>([]);
   const [teamError, setTeamError] = useState('');
   const [addToTeam, setAddToTeam] = useState<string | undefined>();
-  const TWO_MONTHS = useMemo(() => getTwoMonths(), []);
+  const recentMonths = getRecentMonths();
   const [monthIdx, setMonthIdx] = useState(0);
-  const activeMonth = TWO_MONTHS[monthIdx];
+  const activeMonth = recentMonths[monthIdx];
 
   const [employees, setEmployees] = useState<Employee[]>([]);
   const teamNames = useMemo(() => Array.from(new Set([...teams.map(team => team.name), ...employees.map(employee => employee.paymentMode?.trim()).filter((name): name is string => !!name)])).sort(), [teams, employees]);
@@ -1966,19 +1980,24 @@ function AttendanceSalaryContent() {
       const teamResult = await supabase.from('attendance_contract_teams').select('id,name').order('name');
       if (teamResult.error) setTeamError('Contract teams could not load. Refresh to try again.');
       else { setTeams(teamResult.data || []); setTeamError(''); }
-      const [emps, attData, decData, advResult,monthlyAdvances,paidResult] = await Promise.all([
+      const [emps, attData, decData, advResult,monthlyAdvances,paidResult,salaryRates] = await Promise.all([
         fetchEmployees(),
         fetchAttendance(activeMonth.year, activeMonth.month),
         fetchDeductionDecisions(activeMonth.year, activeMonth.month),
         fetchAdvanceRecords(),
         supabase.rpc('admin_monthly_advance_deductions_v1',{p_year:activeMonth.year,p_month:activeMonth.month}),
         supabase.rpc('admin_paid_payroll_snapshots_v1',{p_year:activeMonth.year,p_month:activeMonth.month}),
+        supabase.rpc('admin_payroll_salary_rates_v1',{p_year:activeMonth.year,p_month:activeMonth.month}),
       ]);
       if(request!==loadRequest.current)return;
       if(!advResult.tableReady)throw new Error('Salary advances could not load. Reload before calculating payroll.');
       if(paidResult.error)throw Error('Paid payroll history could not load. Retry before calculating salary.');
       if(monthlyAdvances.error)throw Error('Recorded advance deductions could not load. Retry before calculating salary.');
       if (!Array.isArray(paidResult.data)) throw Error('Paid payroll history returned an unexpected format. Reload payroll data.');
+      if (salaryRates.error || !salaryRates.data || typeof salaryRates.data !== 'object' || Array.isArray(salaryRates.data)) {
+        throw Error('Salary rates could not load. Reload before calculating payroll.');
+      }
+      const rates = salaryRates.data as Record<string, number | undefined>;
       if (!monthlyAdvances.data || typeof monthlyAdvances.data !== 'object' || Array.isArray(monthlyAdvances.data)) {
         throw Error('Recorded advance deductions returned an unexpected format. Reload payroll data.');
       }
@@ -1987,7 +2006,14 @@ function AttendanceSalaryContent() {
       const now = new Date();
       const [currentYear, currentMonth] = businessDate(now).split('-').map(Number);
       const isCurrentMonth = activeMonth.year === currentYear && activeMonth.month === currentMonth;
-      setEmployees(sortByName(emps.filter(e=>e.isActive !== false || (!isCurrentMonth && (visiblePayrollEmployee(e,activeMonth.year,activeMonth.month) || attendanceIds.has(e.id) || paid.has(e.id) || monthlyAdvances.data?.[e.id]))).map(e=>({...e,payrollYear:activeMonth.year,payrollMonth:activeMonth.month,recordedAdvanceDeduction:monthlyAdvances.data?.[e.id],paidSalary:paid.get(e.id) as Record<string,number>|undefined}))));
+      const visible = emps.filter(e => e.isActive !== false || (!isCurrentMonth &&
+        (visiblePayrollEmployee(e,activeMonth.year,activeMonth.month) || attendanceIds.has(e.id) || paid.has(e.id) || monthlyAdvances.data?.[e.id])));
+      setEmployees(sortByName(visible.map(e => {
+        const paidSalary = paid.get(e.id) as Record<string, number> | undefined;
+        return { ...e, currentGrossSalary: e.grossSalary, grossSalary: paidSalary?.gross ?? rates[e.id] ?? e.grossSalary,
+          payrollYear: activeMonth.year, payrollMonth: activeMonth.month,
+          recordedAdvanceDeduction: monthlyAdvances.data?.[e.id], paidSalary };
+      })));
       setAtt(attData);
       setDecisions(decData);
       setAdvanceRecords(advResult.records);
@@ -2307,7 +2333,7 @@ function AttendanceSalaryContent() {
       {/* Month switcher */}
       <div className="px-4 mb-3">
         <div className="flex items-center bg-card border border-border rounded-xl overflow-hidden">
-          {TWO_MONTHS.map((m, i) => (
+          {recentMonths.map((m, i) => (
             <button key={`${m.year}-${m.month}`} disabled={syncingAttendance}
               onClick={() => {
                 if (i === monthIdx) return;
@@ -2317,8 +2343,7 @@ function AttendanceSalaryContent() {
               }}
               className={cn('flex-1 py-2.5 text-sm font-body font-bold transition-all flex items-center justify-center gap-1.5', i === monthIdx ? 'cafe-gradient text-primary-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-muted')}>
               <Calendar className="size-3.5" />
-              {i === 0 ? 'Current' : 'Previous'}
-              <span className={cn('text-[10px] font-normal', i === monthIdx ? 'text-primary-foreground/80' : 'text-muted-foreground/60')}>({m.label})</span>
+              <span>{m.label}</span>
             </button>
           ))}
         </div>
@@ -2576,7 +2601,7 @@ function AttendanceSalaryContent() {
       {tab === 'teams' && canManageTeams && <ContractTeamsPanel teams={teams} employees={employees} error={teamError} onCreated={team => setTeams(previous => [...previous, team].sort((a,b) => a.name.localeCompare(b.name)))} onAddNew={team => { setAddToTeam(team); setShowAddModal(true); }} onAssigned={(ids, team) => setEmployees(previous => previous.map(employee => ids.includes(employee.id) ? { ...employee, paymentMode: team } : employee))} />}
       <div className="h-6" />
       {showAddModal && <AddEmpModal onAdd={addEmp} teamNames={teamNames} fixedTeam={addToTeam} onClose={() => { setShowAddModal(false); setAddToTeam(undefined); }} />}
-      {editEmp && <EditEmpModal emp={editEmp} teamNames={teamNames} onSave={saveEmp} onClose={() => setEditEmp(null)} />}
+      {editEmp && <EditEmpModal emp={editEmp} mayEditSalary={monthIdx === 0} teamNames={teamNames} onSave={saveEmp} onClose={() => setEditEmp(null)} />}
       {exitEmployee&&<EmployeeExitDialog employee={exitEmployee} onClose={()=>setExitEmployee(null)} onSaved={()=>{setExitEmployee(null);void loadData();}}/>}
       {tab==='exits'&&canManageTeams&&<EmployeeExitsPanel/>}
     </div>
