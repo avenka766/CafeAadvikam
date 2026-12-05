@@ -1,11 +1,11 @@
-import type { ChangeEvent, FormEvent } from 'react';
+import type { ChangeEvent } from 'react';
 import { downloadAttendanceTemplate, readAttendanceTemplate, sameAttendanceDay } from '@/lib/attendanceWorkbook';
-import {payrollPf, visiblePayrollEmployee} from '@/lib/payrollPf';
+import {payrollPf} from '@/lib/payrollPf';
 import EmployeeExitDialog from '@/components/admin/EmployeeExitDialog';
 import EmployeeExitsPanel from '@/components/admin/EmployeeExitsPanel';
-import {savePayrollDay,savePayrollDeduction,savePayrollAttendanceImport,savePayrollTimes} from '@/lib/payrollPersistence';
+import {savePayrollDay,savePayrollDeduction,savePayrollAttendanceImport} from '@/lib/payrollPersistence';
 import AttendanceHoursAnalytics from '@/components/admin/AttendanceHoursAnalytics';
-import { foodOnlyPayroll, shiftMinutes, type AttendanceTimes } from '@/lib/attendanceHours';
+import { foodOnlyPayroll, type AttendanceTimes } from '@/lib/attendanceHours';
 import AdvanceDeductionPicker from '@/components/admin/AdvanceDeductionPicker';
 import { advanceDeductionQuote, formatAdvanceAmount, type AdvanceDeductionChoice } from '@/lib/payrollAdvance';
 import AdminPayrollGate from '@/components/admin/AdminPayrollGate';
@@ -43,6 +43,7 @@ interface Employee {
   weekOffOverrides?: Record<string, number>;
   isActive?: boolean;
   leftOn?: string;
+  createdAt?: string;
   recordedAdvanceDeduction?: number;
   paidSalary?: Record<string,number>;
   payrollYear?: number;
@@ -191,6 +192,7 @@ function dbRowToEmployee(d: Record<string, unknown>): Employee {
     grossSalary: Number(d.gross_salary),
     isActive: d.is_active !== false,
     leftOn: d.left_on ? String(d.left_on) : undefined,
+    createdAt: d.created_at ? businessDate(String(d.created_at)) : undefined,
     salaryAdvance: Number(d.salary_advance),
     uniformDeduction: Number(d.uniform_deduction),
     otherDeduction: Number(d.other_deduction),
@@ -204,7 +206,7 @@ function dbRowToEmployee(d: Record<string, unknown>): Employee {
 }
 
 async function fetchEmployees(): Promise<Employee[]> {
-  const { data, error } = await fetchAllRows<Record<string, unknown>>('employees', q => q.select('id, name, branch, department, is_active, left_on, week_off_overrides, gross_salary, salary_advance, uniform_deduction, other_deduction, account_number, bank_name, ifsc_code, payment_mode, account_holder_name, bank_branch_location').order('id', { ascending: true }));
+  const { data, error } = await fetchAllRows<Record<string, unknown>>('employees', q => q.select('id, name, branch, department, is_active, left_on, created_at, week_off_overrides, gross_salary, salary_advance, uniform_deduction, other_deduction, account_number, bank_name, ifsc_code, payment_mode, account_holder_name, bank_branch_location').order('id', { ascending: true }));
   if (error) throw error;
   return (data || []).map(dbRowToEmployee);
 }
@@ -1088,7 +1090,7 @@ function EditEmpModal({ emp, mayEditSalary, onSave, onClose, teamNames }: {
 // ─── Attendance row ───────────────────────────────────────────────────────────
 function AttRow({ emp, att, onUpdate, expanded, onToggle, decision, onDecisionChange, daysInMonth, year, month }: {
   emp: Employee; att: MonthAttendance; daysInMonth: number;
-  onUpdate: (empId: string, day: number, v: DayAttendance, timesOnly?: boolean) => Promise<boolean>;
+  onUpdate: (empId: string, day: number, v: DayAttendance) => Promise<boolean>;
   expanded: boolean; onToggle: () => void;
   decision: DeductionDecision;
   onDecisionChange: (empId: string, d: DeductionDecision) => void;
@@ -1097,30 +1099,6 @@ function AttRow({ emp, att, onUpdate, expanded, onToggle, decision, onDecisionCh
   const { presentDays, halfDays, woffDays, absentDays, canteenTotal, net } = calcSalary(emp, att, daysInMonth, decision);
 
   const foodOnly = foodOnlyPayroll(year, month);
-  const [timeEntry, setTimeEntry] = useState<{ day: number; inTime: string; outTime: string }>();
-  const [savingTime, setSavingTime] = useState(false);
-  const [timeError, setTimeError] = useState('');
-  const editTimes = (day: number) => {
-    const value = att[ak(emp.id, day)];
-    setTimeError('');
-    setTimeEntry({ day, inTime: value?.in_time?.slice(0, 5) ?? '', outTime: value?.out_time?.slice(0, 5) ?? '' });
-  };
-  const submitTimes = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!timeEntry || savingTime) return;
-    const { day, inTime, outTime } = timeEntry;
-    if (inTime && outTime && !shiftMinutes(inTime, outTime)) {
-      setTimeError('Enter different IN and OUT times.');
-      return;
-    }
-    setSavingTime(true);
-    try {
-      if (await onUpdate(emp.id, day, {
-        ...(att[ak(emp.id, day)] ?? defaultDay()), in_time: inTime || null, out_time: outTime || null,
-      }, true)) setTimeEntry(undefined);
-    } finally { setSavingTime(false); }
-  };
-
   const woffCount = useMemo(() =>
     Array.from({ length: daysInMonth }, (_, i) => i + 1).filter(d => att[ak(emp.id, d)]?.woff).length,
     [emp.id, att, daysInMonth]
@@ -1226,11 +1204,6 @@ function AttRow({ emp, att, onUpdate, expanded, onToggle, decision, onDecisionCh
               {Array.from({ length: daysInMonth }, (_, index) => index + 1).map(day => {
                 const a = att[ak(emp.id, day)] ?? defaultDay();
                 return <div key={'extras-' + day} className="grid justify-items-center gap-1">
-                    <button type="button" className="rounded border px-1 py-0.5 text-[10px] disabled:opacity-50"
-                      disabled={!attendanceEditable(emp, day) || savingTime} onClick={() => editTimes(day)}
-                      aria-label={emp.name + ' day ' + day + ' IN and OUT times'}>
-                      {a.in_time || a.out_time ? (a.in_time?.slice(0, 5) ?? '—') + '–' + (a.out_time?.slice(0, 5) ?? '—') : 'IN / OUT'}
-                    </button>
                     <div className="flex gap-[2px] mt-0.5">
                       {(['bf', 'lunch', 'dinner'] as const).map(m => (
                         <button type="button" key={m} aria-label={emp.name + ' day ' + day + ' ' + m} aria-pressed={a[m]} disabled={!attendanceEditable(emp,day)} onClick={e => { e.stopPropagation(); toggleMeal(day, m); }} title={m === 'bf' ? 'Breakfast ₹10' : m === 'lunch' ? 'Lunch ₹10' : 'Dinner ₹10'}
@@ -1243,24 +1216,6 @@ function AttRow({ emp, att, onUpdate, expanded, onToggle, decision, onDecisionCh
               })}
             </div>
           </div>
-          {timeEntry && <form className="mt-3 space-y-2 rounded-lg border bg-card p-3" onSubmit={submitTimes}>
-            <p className="text-sm font-semibold">{emp.name} · {new Date(year, month - 1, timeEntry.day).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</p>
-            <div className="flex flex-wrap items-end gap-2">
-              <label className="grid gap-1 text-xs font-semibold">IN time
-                <input autoFocus aria-label="IN time" type="time" className="rounded border bg-background p-2"
-                  value={timeEntry.inTime} disabled={savingTime}
-                  onChange={event => { setTimeError(''); setTimeEntry({ ...timeEntry, inTime: event.target.value }); }} />
-              </label>
-              <label className="grid gap-1 text-xs font-semibold">OUT time
-                <input type="time" className="rounded border bg-background p-2" value={timeEntry.outTime} disabled={savingTime}
-                  onChange={event => { setTimeError(''); setTimeEntry({ ...timeEntry, outTime: event.target.value }); }} />
-              </label>
-              <button type="submit" disabled={savingTime} className="rounded bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground">Save times</button>
-              <button type="button" disabled={savingTime} className="rounded border px-3 py-2 text-xs font-semibold" onClick={() => setTimeEntry(undefined)}>Cancel</button>
-            </div>
-            <p className="text-xs text-muted-foreground">An earlier OUT time continues into the next day. Leave a time blank to clear it.</p>
-            {timeError && <p role="alert" className="text-xs text-destructive">{timeError}</p>}
-          </form>}
           <div className="flex items-center gap-3 mt-2 flex-wrap">
             <span className="flex items-center gap-1 text-[10px] font-body text-muted-foreground"><span className="size-2.5 rounded-sm bg-emerald-500 inline-block" /> Present</span>
             <span className="flex items-center gap-1 text-[10px] font-body text-muted-foreground"><span className="size-2.5 rounded-sm bg-yellow-400 inline-block" /> ½ Half Day</span>
@@ -2006,8 +1961,14 @@ function AttendanceSalaryContent() {
       const now = new Date();
       const [currentYear, currentMonth] = businessDate(now).split('-').map(Number);
       const isCurrentMonth = activeMonth.year === currentYear && activeMonth.month === currentMonth;
-      const visible = emps.filter(e => e.isActive !== false || (!isCurrentMonth &&
-        (visiblePayrollEmployee(e,activeMonth.year,activeMonth.month) || attendanceIds.has(e.id) || paid.has(e.id) || monthlyAdvances.data?.[e.id])));
+      const period = `${activeMonth.year}-${String(activeMonth.month).padStart(2, '0')}`;
+      const visible = emps.filter(e => {
+        if (e.createdAt && e.createdAt.slice(0, 7) > period) return false;
+        if (e.isActive !== false) return true;
+        if (isCurrentMonth) return false;
+        if (e.leftOn) return e.leftOn > period + '-01';
+        return attendanceIds.has(e.id) || paid.has(e.id) || monthlyAdvances.data?.[e.id] !== undefined;
+      });
       setEmployees(sortByName(visible.map(e => {
         const paidSalary = paid.get(e.id) as Record<string, number> | undefined;
         return { ...e, currentGrossSalary: e.grossSalary, grossSalary: paidSalary?.gross ?? rates[e.id] ?? e.grossSalary,
@@ -2041,26 +2002,20 @@ function AttendanceSalaryContent() {
   const attRef = useRef(att);
   attRef.current = att;
 
-  const updateAtt = useCallback(async (empId:string,day:number,val:DayAttendance,timesOnly=false) => {
+  const updateAtt = useCallback(async (empId:string,day:number,val:DayAttendance) => {
     const employee=employees.find(e=>e.id===empId);
     const date=`${activeMonth.year}-${String(activeMonth.month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
     if(employee?.isActive===false&&(!employee.leftOn||date>=employee.leftOn)){setSaveError('This employee has left. Attendance cannot be marked from the leaving date.');return false;}
     if(employee?.paidSalary){setSaveError('This payroll is paid. Its attendance must be reviewed through a recorded correction.');return false;}
     const period=`${activeMonth.year}-${activeMonth.month}`;const k=ak(empId,day);const lock=`${period}:${k}`;
-    if(writeLocks.current.has('attendance-import') || writeLocks.current.has(lock)){
-      if(timesOnly)setSaveError('Wait for the current attendance change to save, then retry.');
-      return false;
-    }
+    if(writeLocks.current.has('attendance-import') || writeLocks.current.has(lock))return false;
     writeLocks.current.add(lock);setPendingWrites(n=>n+1);setSaveError('');
     const previous=attRef.current[k]??defaultDay();
     attRef.current={...attRef.current,[k]:val};setAtt(p=>({...p,[k]:val}));
     const mealsOnly=previous.present===val.present&&previous.half===val.half&&previous.woff===val.woff&&previous.absent===val.absent;
     try {
-      if (timesOnly) await savePayrollTimes(empId, activeMonth.year, activeMonth.month, day, val);
-      else {
-        const { present, half, woff, absent, bf, lunch, dinner } = val;
-        await savePayrollDay(empId, activeMonth.year, activeMonth.month, day, { present, half, woff, absent, bf, lunch, dinner }, mealsOnly);
-      }
+      const { present, half, woff, absent, bf, lunch, dinner } = val;
+      await savePayrollDay(empId, activeMonth.year, activeMonth.month, day, { present, half, woff, absent, bf, lunch, dinner }, mealsOnly);
       return true;
     }
     catch(error){
@@ -2101,7 +2056,15 @@ function AttendanceSalaryContent() {
     ));
   };
 
-  const addEmp = (emp: Employee) => { setAddToTeam(undefined); setEmployees(prev => sortByName([...prev, {...emp,payrollYear:activeMonth.year,payrollMonth:activeMonth.month}])); setShowAddModal(false); };
+  const addEmp = (emp: Employee) => {
+    setAddToTeam(undefined);
+    setShowAddModal(false);
+    if (monthIdx !== 0) {
+      setMonthIdx(0);
+      return;
+    }
+    setEmployees(prev => sortByName([...prev, { ...emp, payrollYear: activeMonth.year, payrollMonth: activeMonth.month }]));
+  };
   const [removeEmpError, setRemoveEmpError] = useState('');
   const [removingEmpId, setRemovingEmpId]   = useState<string | null>(null);
   const [exitEmployee,setExitEmployee]=useState<Employee|null>(null);
@@ -2145,9 +2108,10 @@ function AttendanceSalaryContent() {
   const [syncingAttendance, setSyncingAttendance] = useState(false);
   const [importFeedback, setImportFeedback] = useState<{ text: string; error?: boolean } | null>(null);
   const templatePeriod = activeMonth.year + '-' + String(activeMonth.month).padStart(2, '0');
+  const attendanceExportEmployees = filtered.filter(employee => employee.isActive !== false);
 
   const downloadTemplate = () => {
-    downloadAttendanceTemplate(templatePeriod, activeMonth.daysInMonth, filtered,
+    downloadAttendanceTemplate(templatePeriod, activeMonth.daysInMonth, attendanceExportEmployees,
       (id, day) => attRef.current[ak(id, day)],
     );
   };
@@ -2238,10 +2202,7 @@ function AttendanceSalaryContent() {
 
   const handleAttendanceExcelExport = () => {
     if(pendingWrites){setSaveError('Wait for payroll changes to finish saving before exporting.');return;}
-    let list = branch === 'All' ? employees : employees.filter(e => e.branch === branch);
-    if (dept !== 'All') list = list.filter(e => e.department.trim().toLowerCase() === dept.toLowerCase());
-    list = list.filter(matchesContractor);
-    exportAttendanceExcel(list, att, decisions, activeMonth.daysInMonth, activeMonth.label, getDecision);
+    exportAttendanceExcel(attendanceExportEmployees, att, decisions, activeMonth.daysInMonth, activeMonth.label, getDecision);
   };
 
   const handleAdvanceExcelExport = () => {
@@ -2481,7 +2442,7 @@ function AttendanceSalaryContent() {
             <p className="mt-2 text-xs text-muted-foreground">Open an employee, then use Tab to move through the dates and Enter to mark the focused day. IN / OUT and meals follow the date buttons.</p>
             {foodOnlyPayroll(activeMonth.year, activeMonth.month) && <p className="mt-2 text-xs font-semibold text-foreground">November payroll applies food deductions and any explicitly selected advance deduction.</p>}
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <button type="button" onClick={downloadTemplate} disabled={refreshing || pendingWrites > 0 || filtered.length === 0}
+              <button type="button" onClick={downloadTemplate} disabled={refreshing || pendingWrites > 0 || attendanceExportEmployees.length === 0}
                 className="rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-50">Download Attendance Template</button>
               <label className="cursor-pointer rounded-lg border px-3 py-2 text-xs font-semibold focus-within:ring-2 focus-within:ring-ring has-[:disabled]:cursor-default has-[:disabled]:opacity-50">
                 Choose Attendance Excel

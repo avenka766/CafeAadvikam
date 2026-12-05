@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   saved: { present: true, half: false, woff: false, absent: false, bf: true, lunch: false, dinner: false },
   upsert: vi.fn(),
   download: vi.fn(),
+  additionalEmployees: [] as Record<string, unknown>[],
   salaryRates: vi.fn((_period: { p_year: number; p_month: number }) => ({})),
 }));
 
@@ -24,6 +25,7 @@ vi.mock('@/lib/supabase', () => ({
     data: table === 'employees' ? [
       { id: 'employee-1', name: 'Example Staff', branch: 'SNB', department: 'Packing', is_active: true, gross_salary: 30000, salary_advance: 500 },
       { id: 'employee-2', name: 'Second Staff', branch: 'SNB', department: 'Packing', is_active: true },
+      ...mocks.additionalEmployees,
     ] : table === 'attendance' ? [{ employee_id: 'employee-1', day: 1, ...mocks.saved }] : [],
   }),
   supabase: {
@@ -45,6 +47,45 @@ function toFile(workbook: WorkBook) {
   Object.defineProperty(file, 'arrayBuffer', { value: async () => bytes });
   return file;
 }
+
+it('keeps new employees out of prior months and archived employees out of attendance downloads', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.setSystemTime(new Date('2027-01-12T09:00:00+05:30'));
+  mocks.additionalEmployees = [
+    { id: 'new', name: 'New January Hire', branch: 'SNB', department: 'Packing', is_active: true,
+      created_at: '2026-12-31T18:45:00Z', gross_salary: 15000 },
+    { id: 'left', name: 'Archived December Staff', branch: 'SNB', department: 'Packing', is_active: false,
+      created_at: '2026-09-01T00:00:00Z', left_on: '2026-12-20', gross_salary: 17000 },
+  ];
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const click = (name: string) => act(async () => {
+    Array.from(host.querySelectorAll('button')).find(button => button.textContent?.trim() === name)!.click();
+  });
+  try {
+    await act(async () => root.render(<AttendanceSalary />));
+    expect(host.textContent).toContain('New January Hire');
+    expect(host.textContent).not.toContain('Archived December Staff');
+    await click('December 2026');
+    expect(host.textContent).not.toContain('New January Hire');
+    expect(host.textContent).toContain('Archived December Staff');
+    for (const name of ['Download Attendance Template', 'Excel Report']) {
+      await click(name);
+      const book: WorkBook = mocks.download.mock.lastCall![0];
+      const rows = Object.values(book.Sheets).flatMap(sheet => sheet.rows);
+      expect(rows.flat()).toContain('Example Staff');
+      expect(rows.flat()).not.toContain('Archived December Staff');
+      expect(rows.flat()).not.toContain('New January Hire');
+    }
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    mocks.additionalEmployees = [];
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
 
 it('opens the current month and both previous months across a year boundary', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -138,7 +179,7 @@ it('syncs a selected workbook on demand and includes the changes on the next dow
   }
 });
 
-it('keeps date buttons consecutive, preserves meals, and stores shift times independently', async () => {
+it('keeps date buttons consecutive and preserves meals without In and Out controls', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.append(host);
@@ -155,29 +196,11 @@ it('keeps date buttons consecutive, preserves meals, and stores shift times inde
     await act(async () => dates[0].click());
     expect(mocks.upsert.mock.lastCall![0]).toMatchObject({ day: 1, half: true, bf: true });
 
-    const timesButton = tabStops.find(button => button.getAttribute('aria-label') === 'Example Staff day 2 IN and OUT times')!;
-    await act(async () => timesButton.click());
-    const [start, end] = host.querySelectorAll<HTMLInputElement>('input[type=time]');
-    const change = (input: HTMLInputElement, value: string) => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    };
-    await act(async () => change(start, '22:15'));
-    await act(async () => change(end, '06:00'));
-    await act(async () => host.querySelector<HTMLButtonElement>('form button[type=submit]')!.click());
-    expect(mocks.upsert.mock.lastCall![0]).toEqual(expect.objectContaining({ day: 2, in_time: '22:15', out_time: '06:00' }));
-    expect(mocks.upsert.mock.lastCall![0]).not.toHaveProperty('present');
-    expect(timesButton.textContent).toBe('22:15–06:00');
+    expect(tabStops.some(button => button.getAttribute('aria-label')?.includes('IN and OUT'))).toBe(false);
+    expect(host.querySelector('input[type=time]')).toBeNull();
     await act(async () => dates[1].click());
     expect(mocks.upsert.mock.lastCall![0]).toMatchObject({ day: 2, present: true });
     expect(mocks.upsert.mock.lastCall![0]).not.toHaveProperty('in_time');
-    expect(timesButton.textContent).toBe('22:15–06:00');
-    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-    const analytics = Array.from(host.querySelectorAll('button')).find(button => button.textContent?.includes('Analytics'))!;
-    await act(async () => analytics.click());
-    const report = host.querySelector('[aria-label="Working hours analytics"]');
-    expect(report?.textContent).toContain('7h 45m');
-    expect(report?.textContent).toContain('Example Staff');
   } finally {
     await act(async () => root.unmount());
     host.remove();
