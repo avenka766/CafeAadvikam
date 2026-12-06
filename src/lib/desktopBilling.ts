@@ -7,12 +7,12 @@ type Capture={kind:BillingAction['kind'];family:BillFamily;key:string;rpc:string
 export type BillingSnapshot={deviceId:string;available:Record<BillFamily,number>;requests:Record<BillFamily,string>;backupFolder:string;actions:BillingAction[]};
 export const automaticDesktopBilling=desktopSalesAvailable;
 export async function billingSnapshot(){const user=useAuthStore.getState().currentUser;if(!user)throw Error('Sign in to access saved bills.');return desktopSalesCall<BillingSnapshot>('billing-snapshot',{staffId:user.id});}
-const familiesFor=(role:string):BillFamily[]=>role==='planner'||role==='branch_hosur'?['SALES','TO']:role==='billing'||role==='order_taker'?['CAFE']:role==='branch_snb'?['SNB']:role==='branch_vrsnb'?['VRSNB']:[];
+const familiesFor=(role:string):BillFamily[]=>role==='planner'||role==='branch_hosur'?['SALES','TO']:role==='billing'||role==='order_taker'?['CAFE']:[];
 let preparing:Promise<void>|null=null;
 export function maintainBillingNumbers(requested?:BillFamily[]){
  if(preparing)return preparing;
  preparing=(async()=>{const user=useAuthStore.getState().currentUser;if(!user||!automaticDesktopBilling()||!navigator.onLine)return;
-  for(const family of requested??familiesFor(user.role)){const state=await billingSnapshot();if(state.available[family]>=100)continue;const{data,error}=await supabase.rpc('reserve_desktop_billing_numbers',{p_request_id:state.requests[family],p_device_id:state.deviceId,p_family:family});if(error)throw error;await desktopSalesCall('billing-pool',data);}
+  for(const family of requested??familiesFor(user.role)){if(family==='SNB'||family==='VRSNB')continue;const state=await billingSnapshot();if(state.available[family]>=100)continue;const{data,error}=await supabase.rpc('reserve_desktop_billing_numbers',{p_request_id:state.requests[family],p_device_id:state.deviceId,p_family:family});if(error)throw error;await desktopSalesCall('billing-pool',data);}
  })().finally(()=>{preparing=null;window.dispatchEvent(new Event('desktop-billing-changed'));});return preparing;
 }
 function networkFailure(error:any){return !navigator.onLine||['57014','08000','08003','08006'].includes(error?.code)||/failed to fetch|network|timeout|timed out|fetch failed|load failed|connection|AbortError/i.test(error?.message||String(error));}
@@ -44,7 +44,13 @@ export async function uploadBillingAction(action:BillingAction){
  if(useAuthStore.getState().currentUser?.id!==action.staffId)throw Error('Sign back in as the staff member who recorded this bill to synchronize it.');
  const {sync:_,backupError:_backup,...payload}=action;
  const {data,error}=await supabase.rpc('sync_desktop_billing_action',{p_action:payload});
- if(error){await desktopSalesCall('billing-status',{id:action.id,result:{state:'pending',error:error.message}});throw error;}
+ if(error){
+  const message=error.message==='LEGACY_RESERVED_BRANCH_BILL_REQUIRES_RECONCILIATION'
+   ? 'This receipt has an older reserved bill number. It is saved on this terminal for Admin reconciliation.'
+   : error.message;
+  await desktopSalesCall('billing-status',{id:action.id,result:{state:'pending',error:message}});
+  throw error;
+ }
  const number=action.family==='CAFE'?String(data?.orderNumber??data?.order_number??''):String(data?.billNo??data?.invoice_no??'');
  const serverId=action.kind==='branch-sale'?data?.billId:data?.orderId??data?.id;
  if(!data||!serverId||number!==action.billNo||Number(data.total)!==Number(action.receipt.total)){

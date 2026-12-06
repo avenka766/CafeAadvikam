@@ -6,7 +6,7 @@
 // established in AdminSNBDashboard.tsx's quotation PDF.
 
 export type ReportColumn = { header: string; key: string; width?: number };
-export type ReportSheet = { name: string; title: string; columns: ReportColumn[]; rows: Record<string, unknown>[] };
+export type ReportSheet = { name: string; title: string; columns: ReportColumn[]; rows: Record<string, unknown>[]; totals?: Record<string, unknown> };
 
 export async function exportWorkbook(filename: string, sheets: ReportSheet[]) {
   const XLSX = await import('@/lib/safeSpreadsheet');
@@ -20,12 +20,13 @@ export async function exportWorkbook(filename: string, sheets: ReportSheet[]) {
     (sheet.rows.length ? sheet.rows : [{}]).forEach((row) => {
       aoa.push(sheet.columns.map((c) => row[c.key] ?? ''));
     });
+    if (sheet.totals) aoa.push(sheet.columns.map((c) => sheet.totals?.[c.key] ?? ''));
     const ws = XLSX.utils.aoa_to_sheet(aoa as never);
     ws['!cols'] = sheet.columns.map((c) => ({ wch: c.width ?? Math.max(12, c.header.length + 2) }));
     // FEATURE (2026-09-02): row 0 is the sheet title (bold, larger), row 3 is the column
     // header row (bold, bordered, light fill) — matches the aoa layout built above
     // (title, exported-at, blank, headers, ...rows).
-    ws['!bold'] = [0, 3];
+    ws['!bold'] = sheet.totals ? [0, 3, aoa.length - 1] : [0, 3];
     XLSX.utils.book_append_sheet(wb, ws, sheet.name);
   });
   XLSX.writeFile(wb, `${filename}.xlsx`);

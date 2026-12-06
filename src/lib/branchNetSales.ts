@@ -8,7 +8,7 @@ const money = (value: number) => Math.round(value * 100) / 100;
 // Refunds belong to the date of the return, even when the original sale is
 // outside the range. Keep those as explicit negative rows, never lose them.
 export function branchNetSales(bills: Bill[], items: Item[], receipts: Receipt[]) {
-  const rows = bills.map(b => ({ ...b, grossSales: /returned|cancelled|void|deleted/i.test(b.status) ? 0 : b.total, returns: 0, netSales: 0 }));
+  const rows = bills.map(b => ({ ...b, returnNo: '', grossSales: /returned|cancelled|void|deleted/i.test(b.status) ? 0 : b.total, returns: 0, netSales: 0 }));
   const byBill = new Map(rows.filter(b => b.grossSales !== 0).map(b => [JSON.stringify([b.branch, b.billNo]), b]));
   const itemsByBill = new Map<string, Item[]>();
   for (const item of items) itemsByBill.set(item.billId, [...(itemsByBill.get(item.billId) ?? []), item]);
@@ -22,7 +22,7 @@ export function branchNetSales(bills: Bill[], items: Item[], receipts: Receipt[]
   for (const receipt of receipts) {
     const original = byBill.get(JSON.stringify([receipt.branch, receipt.originalBillNo]));
     if (original) original.returns = money(original.returns + receipt.amount);
-    else rows.push({id: `return:${receipt.branch}:${receipt.returnNo}`, branch: receipt.branch, billNo: receipt.originalBillNo, createdAt: receipt.createdAt, status: `Return ${receipt.returnNo}`, total: 0, grossSales: 0, returns: receipt.amount, netSales: 0});
+    else rows.push({id: `return:${receipt.branch}:${receipt.returnNo}`, branch: receipt.branch, billNo: receipt.originalBillNo, createdAt: receipt.createdAt, status: `Return ${receipt.returnNo}`, returnNo: receipt.returnNo, total: 0, grossSales: 0, returns: receipt.amount, netSales: 0});
     const saved = Array.isArray(receipt.items) ? receipt.items as Record<string, unknown>[] : [];
     const returned = saved.map(i => ({billId: original?.id ?? '', itemName: String(i.itemName || 'Return adjustment'), unit: String(i.unit || ''), quantity: -Math.abs(Number(i.quantity) || 0), lineTotal: Math.abs(Number(i.lineTotal ?? (Number(i.quantity) * Number(i.price ?? i.unitPrice))) || 0)}));
     const allocation = returned.length ? returned : [{billId: original?.id ?? '', itemName: 'Return adjustment (items unavailable)', unit: '', quantity: 0, lineTotal: receipt.amount}];

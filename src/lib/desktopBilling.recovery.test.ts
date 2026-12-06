@@ -29,3 +29,13 @@ it('does not send changing backup diagnostics as part of the immutable financial
  actions=[{...original}];const rpc=vi.spyOn(supabase,'rpc').mockResolvedValue({data:{id:'order',order_number:501,total:105},error:null} as never);
  await uploadBillingAction({...original,backupError:'Disk full'});expect((rpc.mock.calls[0][1] as any).p_action).not.toHaveProperty('backupError');
 });
+it('keeps an old reserved branch receipt pending for reconciliation', async () => {
+ const action: BillingAction = {...original, family:'SNB', kind:'branch-sale', billNo:'SNB-49130'};
+ actions = [action];
+ vi.spyOn(supabase,'rpc').mockResolvedValue({
+  data:null,error:{message:'LEGACY_RESERVED_BRANCH_BILL_REQUIRES_RECONCILIATION'},
+ } as never);
+ await expect(uploadBillingAction(action)).rejects.toMatchObject({message:'LEGACY_RESERVED_BRANCH_BILL_REQUIRES_RECONCILIATION'});
+ expect(action.billNo).toBe('SNB-49130');
+ expect(action.sync).toMatchObject({state:'pending',error:expect.stringContaining('Admin reconciliation')});
+});
