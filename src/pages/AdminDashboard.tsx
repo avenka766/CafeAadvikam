@@ -1,4 +1,5 @@
 import { branchNetSales } from '@/lib/branchNetSales';
+import { branchSalesBillReference, reconcileBranchSalesExport, sumSalesMoney } from '@/lib/branchSalesExport';
 import {isGstCheckedBill} from '@/lib/gstBillFilter';
 import {invoiceTax,hosurLedgerTax,reconcileHosurItems} from '@/lib/hosurReportAccounting';
 import { ReportSourceFailures } from '@/components/ReportSourceFailures';
@@ -942,7 +943,9 @@ function AdminDashboard() {
 
       if (realSalesRequestRef.current !== requestId) return;
       setRealPayments([
-        ...payments.map((p) => ({ billId: String(p.bill_id), mode: String(p.payment_mode ?? '').toLowerCase(), amount: Number(p.amount || 0) })),
+        ...payments.filter(p => p.payment_purpose !== 'refund').map(p => ({
+          billId: String(p.bill_id), mode: String(p.payment_mode ?? '').toLowerCase(), amount: Number(p.amount || 0),
+        })),
         // The matched deposit is attributed to the FINAL bill's id (from the
         // header it was matched via), not left under its own null bill_id —
         // that's what makes it show up on the right bill's row.
@@ -1094,7 +1097,7 @@ function AdminDashboard() {
         };
       }
       const ledgerRows = adminLedger.closureRows.filter((row) => row.branch === branch);
-      const refunds = reportReturns.filter(r => r.branch === branch).reduce((sum, r) => sum + r.amount, 0);
+      const refunds = reportReturns.filter(r => r.branch === branch && !r.returnNo.includes('-ADV-REF-')).reduce((sum, r) => sum + r.amount, 0);
       const reconciled = branchReportTotals(realBills.filter(b => b.branch === branch), refunds);
       const advanceCollected = ledgerRows.reduce((sum, row) => sum + adminLedger.toNumber(row.advance_collected), 0);
       const advanceBalanceCollected = ledgerRows.reduce((sum, row) => sum + adminLedger.toNumber(row.advance_balance_collected), 0);
@@ -1922,6 +1925,10 @@ function AdminDashboard() {
   const BRANCH_ONLY_OPTIONS: Branch[] = ['VRSNB', 'SNB'];
   const billReferences = useAdminBillReferences(fromDate, toDate, activeTab === 'branches');
   const branchOnlyFilter = (branchFilter === 'Cafe' || branchFilter === 'Hosur' ? 'all' : branchFilter) as Branch | 'all';
+  const isSelectedBranch = (row: { branch: string }) => branchOnlyFilter === 'all' || row.branch === branchOnlyFilter;
+  const earlierReserved = billReferences.earlierReserved.filter(isSelectedBranch);
+  const reservedWithoutBill = billReferences.reservedWithoutBill.filter(isSelectedBranch);
+  const unresolvedNumberRanges = billReferences.gaps.filter(isSelectedBranch);
   // Real bills for the "Branch Sales Transactions" drill-down below — see
   // realBillsInRange for why this replaced the old per-item branchTransactions list.
   const filteredRealBills = useMemo(() => {
@@ -1929,6 +1936,7 @@ function AdminDashboard() {
     const scoped = branchOnlyFilter === 'all' ? snbVrsnb : snbVrsnb.filter(b => b.branch === branchOnlyFilter);
     return [...scoped].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
   }, [realBills, branchOnlyFilter]);
+  const branchBillSourceById = new Map(filteredRealBills.map(bill => [bill.id, bill]));
   const realBillItemsByBillId = useMemo(() => {
     const map = new Map<string, typeof realBillItems>();
     realBillItems.forEach(item => {
@@ -1938,7 +1946,9 @@ function AdminDashboard() {
     });
     return map;
   }, [realBillItems]);
-  const scopedReportReturns = useMemo(() => reportReturns.filter(r => branchOnlyFilter === 'all' || r.branch === branchOnlyFilter).sort((a, b) => a.createdAt.localeCompare(b.createdAt)), [reportReturns, branchOnlyFilter]);
+  const scopedReportReturns = useMemo(() => reportReturns.filter(r => !r.returnNo.includes('-ADV-REF-')
+    && (branchOnlyFilter === 'all' || r.branch === branchOnlyFilter)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)), [reportReturns, branchOnlyFilter]);
+  const advanceDepositRefunds = reportReturns.filter(r => r.returnNo.includes('-ADV-REF-') && isSelectedBranch(r));
   const branchNetReport = useMemo(() => branchNetSales(filteredRealBills, realBillItems, scopedReportReturns), [filteredRealBills, realBillItems, scopedReportReturns]);
   const branchNetById = new Map(branchNetReport.bills.map(b => [b.id, b]));
   const branchItemWiseSales = branchNetReport.items;
@@ -1963,12 +1973,13 @@ function AdminDashboard() {
     'asc',
   );
   const billPaidByMode = useMemo(() => {
-    const map = new Map<string, { cash: number; upi: number; card: number }>();
+    const map = new Map<string, { cash: number; upi: number; card: number; otherPayments: number }>();
     realPayments.forEach(p => {
-      const row = map.get(p.billId) ?? { cash: 0, upi: 0, card: 0 };
+      const row = map.get(p.billId) ?? { cash: 0, upi: 0, card: 0, otherPayments: 0 };
       if (p.mode === 'cash') row.cash += p.amount;
       else if (p.mode === 'upi') row.upi += p.amount;
-      else row.card += p.amount;
+      else if (p.mode === 'card') row.card += p.amount;
+      else row.otherPayments += p.amount;
       map.set(p.billId, row);
     });
     return map;
@@ -2009,12 +2020,29 @@ function AdminDashboard() {
     }
     return [...days.values()].sort((a,b) => a.date.localeCompare(b.date));
   }, [branchNetReport, scopedReportReturns]);
-  const exportBranchSalesExcel = () => exportWorkbook(`Admin_BranchSales_${fromDate}_${toDate}`, [
+  const exportBranchSalesExcel = async () => {
+    try {
+      const netSales = reconcileBranchSalesExport(branchNetReport, branchFinancialDetailScoped, scopedReportReturns);
+      const grossSales = sumSalesMoney(branchFinancialDetailScoped.map(b => b.totalSales));
+      const returns = sumSalesMoney(scopedReportReturns.map(r => r.amount));
+      const branchDetailTotals = Object.fromEntries(([
+        'advanceCollected', 'advanceBalanceCollected', 'cash', 'upi', 'card', 'credit', 'expenses', 'purchases', 'orderCount',
+      ] as const).map(key => [key, sumSalesMoney(branchFinancialDetailScoped.map(branch => branch[key]))]));
+      await exportWorkbook(`Admin_BranchSales_${fromDate}_${toDate}`, [
     {
       name: 'Returns', title: 'Separate return receipts — deducted once from net sales',
       columns: [{ header: 'Branch', key: 'branch' }, { header: 'Return No', key: 'returnNo' }, { header: 'Original Bill No', key: 'originalBillNo' }, { header: 'Date', key: 'date' }, { header: 'Amount', key: 'amount' }, { header: 'Refund Mode', key: 'paymentMode' }, { header: 'Reason', key: 'reason' }, { header: 'Items', key: 'items', width: 60 }],
       rows: scopedReportReturns.map(r => ({ ...r, date: fmtDateTime(r.createdAt), items: JSON.stringify(r.items || []) })),
+      totals: { branch: 'TOTAL RETURNS', amount: returns },
     },
+    ...(advanceDepositRefunds.length ? [{
+      name: 'Advance Deposit Refunds', title: 'Excess deposits refunded after finalising an advance bill',
+      columns: [{ header: 'Branch', key: 'branch' }, { header: 'Refund No', key: 'returnNo' },
+        { header: 'Bill No', key: 'originalBillNo' }, { header: 'Date (IST)', key: 'date' },
+        { header: 'Amount', key: 'amount' }, { header: 'Mode', key: 'paymentMode' }],
+      rows: advanceDepositRefunds.map(r => ({ ...r, date: fmtDateTime(r.createdAt) })),
+      totals: { branch: 'TOTAL DEPOSIT REFUNDS', amount: sumSalesMoney(advanceDepositRefunds.map(r => r.amount)) },
+    }] : []),
     {
       name: 'Total Sales', title: `Branch Sales — ${fromDate} to ${toDate}; cash/UPI/card are collections within these dates after refunds`,
       columns: [
@@ -2024,26 +2052,32 @@ function AdminDashboard() {
         { header: 'Returns', key: 'returns' }, { header: 'Bills', key: 'orderCount' },
       ],
       rows: branchFinancialDetailScoped,
+      totals: { branch: 'TOTAL', totalSales: grossSales, netSales, returns, ...branchDetailTotals },
     },
     {
       name: 'Item-wise Sales', title: `Branch Sales — Item-wise Sales (${fromDate} to ${toDate})`,
       columns: [{ header: 'Item Name', key: 'itemName', width: 28 }, { header: 'Net Qty After Returns', key: 'qty' }, { header: 'Unit', key: 'unit' }, { header: 'Net Sales After Returns', key: 'revenue' }],
       rows: branchItemWiseSales,
+      totals: { itemName: 'TOTAL', revenue: netSales },
     },
     {
-      // FEATURE (2026-09-04): standardized bill-wise column set across
-      // Cafe Control / Branch Sales / Hosur Sales / Dispatch Details.
-      name: 'Bill-wise Sales', title: `Branch Sales — Bills dated ${fromDate} to ${toDate}; payments include linked collections from all dates`,
+      name: 'Bill-wise Sales', title: `Branch Sales - Bills and return adjustments dated ${fromDate} to ${toDate}. Payments include linked collections from all dates.`,
       columns: [
         { header: 'Branch', key: 'branch' }, { header: 'Bill No', key: 'billNo' }, { header: 'Date', key: 'date', width: 14 }, { header: 'Time', key: 'time', width: 12 },
         { header: 'Net Sales After Returns', key: 'totalSales' }, {header: 'Sales Before Returns', key: 'grossSales'}, {header: 'Returns', key: 'returns'}, { header: 'Cash', key: 'cash' }, { header: 'UPI', key: 'upi' }, { header: 'Card', key: 'card' },
-        { header: 'Status', key: 'status' }, { header: 'Subtotal', key: 'subtotal' }, { header: 'Discount', key: 'discount' }, { header: 'Recorded Bill Amount', key: 'recordedAmount' }, { header: 'Salesperson', key: 'salesperson' }, { header: 'Biller', key: 'biller' },
+        { header: 'Other Payments', key: 'otherPayments' }, { header: 'Bill Status', key: 'saleStatus' },
+        { header: 'Return No', key: 'returnNo' }, { header: 'Original Bill No', key: 'originalBillNo' },
+        { header: 'Subtotal', key: 'subtotal' }, { header: 'Discount', key: 'discount' }, { header: 'Recorded Bill Amount', key: 'recordedAmount' }, { header: 'Salesperson', key: 'salesperson' }, { header: 'Biller', key: 'biller' },
       ],
-      rows: branchNetReport.bills.map(b => {
-        const source = filteredRealBills.find(row => row.id === b.id);
-        const paid = billPaidByMode.get(b.id) ?? {cash: 0, upi: 0, card: 0};
-        return {...b, date: fmtDate(b.createdAt), time: fmtTime(b.createdAt), totalSales: b.netSales, recordedAmount: b.total, subtotal: source?.subtotal ?? 0, discount: source?.discount ?? 0, salesperson: source?.salesperson ?? '', biller: source?.biller ?? '', ...paid};
+      rows: [...branchNetReport.bills].sort((a,b) => a.branch.localeCompare(b.branch)
+        || Number(!!a.returnNo) - Number(!!b.returnNo)
+        || a.billNo.localeCompare(b.billNo, 'en-IN', { numeric: true }) || a.createdAt.localeCompare(b.createdAt)).map(b => {
+        const source = branchBillSourceById.get(b.id);
+        const paid = billPaidByMode.get(b.id) ?? {cash: 0, upi: 0, card: 0, otherPayments: 0};
+        return {...b, ...branchSalesBillReference(b), date: fmtDate(b.createdAt), time: fmtTime(b.createdAt), totalSales: b.netSales, recordedAmount: b.total,
+          subtotal: source?.subtotal ?? 0, discount: source?.discount ?? 0, salesperson: source?.salesperson ?? '', biller: source?.biller ?? '', ...paid};
       }),
+      totals: { branch: 'TOTAL', totalSales: netSales, grossSales, returns },
     },
     {
       // FEATURE (2026-09-04): "extra sheet with bill number and what all
@@ -2054,10 +2088,13 @@ function AdminDashboard() {
         { header: 'Qty', key: 'qty' }, { header: 'Recorded Line Total', key: 'lineTotal' }, { header: 'Bill Adjustment', key: 'billAdjustment' }, { header: 'Net Sales After Returns', key: 'allocatedSales' }, {header: 'Unit', key: 'unit'}, {header: 'Return No', key: 'returnNo'},
       ],
       rows: branchNetReport.lines.map(i => ({...i, date: fmtDate(i.createdAt), qty: i.quantity, billAdjustment: i.allocatedSales - i.lineTotal})),
+      totals: { branch: 'TOTAL', allocatedSales: netSales },
     },
-    { name: 'Branch Number Gaps', title: 'Numbers absent from the main ledger � amounts unknown', columns: [{ header: 'Branch', key: 'branch' }, { header: 'Missing From', key: 'missing_from' }, { header: 'Missing To', key: 'missing_to' }], rows: billReferences.gaps.filter(g => branchOnlyFilter === 'all' || g.branch === branchOnlyFilter) },
-    { name: 'Unmatched Bill References', title: 'Secondary register discrepancies — not added to sales; reconciliation required', columns: [{ header: 'Branch', key: 'branch' }, { header: 'Bill No', key: 'billNo' }, { header: 'Date (IST)', key: 'date', width: 24 }, { header: 'Recorded Amount', key: 'total' }, { header: 'Main Ledger Amount', key: 'ledgerTotal' }, { header: 'Main Ledger Date (IST)', key: 'ledgerDate', width: 24 }, { header: 'Check', key: 'check', width: 35 }, { header: 'Status', key: 'status' }, { header: 'Items', key: 'items', width: 60 }], rows: unmatchedBillReferences.map(r => ({ ...r, date: fmtDateTime(r.createdAt) })) },
-  ]);
+      ]);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Could not download the Branch Sales workbook. Try again.');
+    }
+  };
 
   const exportBranchSalesPdf = () => {
     const PDF_BILL_CAP = 300;
@@ -2114,7 +2151,7 @@ function AdminDashboard() {
             className="inline-flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700 hover:bg-slate-50 disabled:opacity-60">
             <RefreshCw className={cn('size-3.5', realSalesLoading && 'animate-spin')} />Refresh
           </button>
-          <button disabled={realSalesLoading || billReferences.loading || adminLedger.loading || !!realSalesError || !!billReferences.error || !!adminLedger.error} onClick={exportBranchSalesExcel}
+          <button disabled={realSalesLoading || adminLedger.loading || !!realSalesError || !!adminLedger.error} onClick={exportBranchSalesExcel}
             className="inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-3 py-2 text-xs font-black text-white">
             <FileSpreadsheet className="size-3.5" /> Excel
           </button>
@@ -2212,7 +2249,12 @@ function AdminDashboard() {
       </div>
 
       <Panel title="Bill reference reconciliation" subtitle="These secondary register entries have a missing bill number or a different amount/date in the main ledger. They are not added to sales totals, to avoid counting the same sale twice. Final ledger amounts include packing and delivery charges. Review before treating a difference as missing sales. Known numbers used by older returns are excluded from unresolved gaps.">
-        {billReferences.gaps.filter(g => branchOnlyFilter === 'all' || g.branch === branchOnlyFilter).length > 0 && <div className="mb-4 rounded-xl bg-amber-50 p-4 text-amber-950"><p className="font-bold">Unresolved numbers in the main ledger</p><p>{billReferences.gaps.filter(g => branchOnlyFilter === 'all' || g.branch === branchOnlyFilter).map(g => `${g.branch}-${g.missing_from}${g.missing_to !== g.missing_from ? ` to ${g.missing_to}` : ''}`).join(', ')}</p><p className="mt-2 text-sm">These gaps are listed in Excel. They do not establish a sale or an amount; compare original receipts with the secondary references below.</p></div>}
+        {earlierReserved.length > 0 && <p className="mb-3 text-sm">{earlierReserved.length} sales used bill numbers reserved before this period. Each sale is included once in Bill-wise Sales.</p>}
+        {reservedWithoutBill.length > 0 && <p className="mb-3 text-sm">{reservedWithoutBill.length} number ranges were reserved without a posted sale.</p>}
+        {unresolvedNumberRanges.length > 0 && <div className="mb-4 rounded-xl bg-amber-50 p-4 text-amber-950">
+          <p className="font-bold">Unaccounted numbers in the selected sales sequence</p>
+          <p>{unresolvedNumberRanges.map(g => g.branch + '-' + g.missing_from + (g.missing_to !== g.missing_from ? ' to ' + g.missing_to : '')).join(', ')}</p>
+        </div>}
         {billReferences.loading ? <p>Checking bill references…</p> : billReferences.error ? <p role="alert">{billReferences.error}</p> : <details open><summary className="cursor-pointer font-bold">{unmatchedBillReferences.length} references to review</summary><div className="max-h-96 overflow-auto"><table className="w-full text-sm"><thead><tr><th>Branch</th><th>Bill No</th><th>Recorded date (IST)</th><th>Register amount</th><th>Final ledger amount</th><th>Status</th><th>Check</th><th>Items</th></tr></thead><tbody>{unmatchedBillReferences.map(r => <tr key={r.id}><td>{r.branch}</td><td>{r.billNo}</td><td>{fmtDateTime(r.createdAt)}</td><td>{formatCurrency(r.total)}</td><td>{typeof r.ledgerTotal === 'number' ? formatCurrency(r.ledgerTotal) : 'No matching bill'}</td><td>{r.status}</td><td>{r.check}</td><td>{r.items}</td></tr>)}</tbody></table></div></details>}
       </Panel>
       <Panel title="Return Receipts" subtitle="Separate return numbers linked to the original sales bill; deducted once from net sales.">

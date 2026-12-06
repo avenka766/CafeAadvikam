@@ -1067,6 +1067,7 @@ export default function HosurDashboard({ hideNav = false, active = true }: { hid
 
   const [shops, setShops] = useState<HosurShop[]>([]);
   const [prices, setPrices] = useState<HosurShopPrice[]>([]);
+  const [shopMasterLoaded, setShopMasterLoaded] = useState(false);
   const [orders, setOrders] = useState<HosurOrder[]>([]);
   const [orderItems, setOrderItems] = useState<Record<string, HosurOrderItem[]>>({});
   const [bills, setBills] = useState<HosurBill[]>([]);
@@ -1143,8 +1144,12 @@ export default function HosurDashboard({ hideNav = false, active = true }: { hid
         disputesRes,
         notificationsRes,
       ] = await Promise.all([
-        supabase.from('hosur_shops').select('id, shop_name, whatsapp_number, address, is_active, created_at, updated_at, discount_percent, gst_name, gstin').eq('is_active', true).order('shop_name', { ascending: true }),
-        supabase.from('hosur_shop_price_lists').select('id, shop_id, item_name, item_unit, unit_price, is_active, updated_at').eq('is_active', true),
+        fetchAllRows<Record<string, unknown>>('hosur_shops', (q) => q
+          .select('id, shop_name, whatsapp_number, address, is_active, created_at, updated_at, discount_percent, gst_name, gstin')
+          .eq('is_active', true).order('shop_name').order('id')),
+        fetchAllRows<Record<string, unknown>>('hosur_shop_price_lists', (q) => q
+          .select('id, shop_id, item_name, item_unit, unit_price, is_active, updated_at')
+          .eq('is_active', true).order('id')),
         // BUG FIX (2026-09-28): "check the Hosur Shops & Billing tab too" —
         // `.limit(250)` does NOT override PostgREST's hard 1000-row response
         // cap and was well below it anyway; confirmed live this was already
@@ -1221,8 +1226,11 @@ export default function HosurDashboard({ hideNav = false, active = true }: { hid
         setError(`Hosur tables are not ready yet: ${firstErrorMessage}. Apply the included Supabase migration first.`);
       }
 
-      setShops((shopsRes.data ?? []).map(mapShop));
-      setPrices((pricesRes.data ?? []).map(mapPrice));
+      setShopMasterLoaded(!shopsRes.error && !pricesRes.error);
+      if (!shopsRes.error && !pricesRes.error) {
+        setShops(shopsRes.data.map(mapShop));
+        setPrices(pricesRes.data.map(mapPrice));
+      }
       const mappedOrders = (ordersRes.data ?? []).map(mapOrder);
       setOrders(mappedOrders);
 
@@ -1258,6 +1266,7 @@ export default function HosurDashboard({ hideNav = false, active = true }: { hid
         syncIncomingFromDispatches(BRANCH),
       ]);
     } catch (err: any) {
+      setShopMasterLoaded(false);
       setError(err?.message ?? 'Failed to load Hosur dashboard data.');
     } finally {
       if (!silent) setLoading(false);
@@ -1742,6 +1751,7 @@ export default function HosurDashboard({ hideNav = false, active = true }: { hid
           ) : (
             <div className="space-y-4">
               {tab === 'shops' && <ShopMasterTab key={searchParams.get('gstShop') ?? 'shops'} shops={shops} prices={prices} busy={busy} withBusy={withBusy} priceFor={priceFor}
+                exportReady={shopMasterLoaded}
                 gstShopId={searchParams.get('gstShop')} onBackToBilling={() => {
                   const params = new URLSearchParams(searchParams);
                   params.delete('gstShop');
@@ -1779,7 +1789,7 @@ function Sidebar({ tabs, active, setActive }: { tabs: { id: HosurTab; label: str
   );
 }
 
-function ShopMasterTab({ shops, prices, busy, withBusy, priceFor, gstShopId, onBackToBilling }: {
+function ShopMasterTab({ shops, prices, busy, withBusy, priceFor, gstShopId, onBackToBilling, exportReady }: {
   shops: HosurShop[];
   prices: HosurShopPrice[];
   busy: boolean;
@@ -1787,7 +1797,18 @@ function ShopMasterTab({ shops, prices, busy, withBusy, priceFor, gstShopId, onB
   priceFor: (shopId: string, item: BranchCatalogItem | HosurCatalogItem | string) => number;
   gstShopId: string | null;
   onBackToBilling: () => void;
+  exportReady: boolean;
 }) {
+  const [exportError, setExportError] = useState('');
+  const exportShopMaster = async () => {
+    setExportError('');
+    try {
+      const { downloadHosurShopMaster } = await import('@/bakery/hosurShopMasterWorkbook');
+      downloadHosurShopMaster(shops, prices, TODAY_ISO());
+    } catch {
+      setExportError('Could not download the Shop Master Excel. Try again.');
+    }
+  };
   const emptyShop = { shopName: '', whatsappNumber: '', address: '', discountPercent: '', gstName: '', gstin: '' };
   const [form, setForm] = useState(emptyShop);
   const [editingShopId, setEditingShopId] = useState<string | null>(null);
@@ -2011,11 +2032,13 @@ function ShopMasterTab({ shops, prices, busy, withBusy, priceFor, gstShopId, onB
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <SectionTitle icon={<Store className="size-5" />} title="Shop Master / Customer Master" subtitle="Maintain shop WhatsApp number, address, and shop-wise price list." action={<button className={softButton} onClick={() => downloadWorkbook(`hosur-shop-master-${TODAY_ISO()}.xls`, [
-          { name: 'Shops', rows: shops.map((s) => ({ Shop: s.shopName, WhatsApp: s.whatsappNumber, Address: s.address, 'Discount %': s.discountPercent, Active: s.isActive ? 'Yes' : 'No' })) },
-          { name: 'Price Lists', rows: prices.map((p) => ({ Shop: shops.find((s) => s.id === p.shopId)?.shopName ?? '', Item: p.itemName, Unit: p.itemUnit, Price: p.unitPrice, Active: p.isActive ? 'Yes' : 'No' })) },
-        ])}><FileSpreadsheet className="size-4" /> Excel Report</button>} />
+        <SectionTitle icon={<Store className="size-5" />} title="Shop Master / Customer Master" subtitle="Maintain shop WhatsApp number, address, and shop-wise price list." action={
+          <button type="button" className={cn(softButton, 'disabled:opacity-50')} disabled={busy || !exportReady} onClick={() => void exportShopMaster()}>
+            <FileSpreadsheet className="size-4" /> Export Shop Master Excel
+          </button>
+        } />
       </div>
+      {exportError && <p role="alert" className="text-sm font-semibold text-red-700">{exportError}</p>}
       <div className="grid gap-4 xl:grid-cols-[360px_1fr]">
         <div className="space-y-4">
           <Card className="space-y-3">
