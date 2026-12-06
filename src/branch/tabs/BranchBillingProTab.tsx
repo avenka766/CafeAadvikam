@@ -2,7 +2,7 @@ import {completeBranchCheckout,branchCheckoutRoundOff,type BranchCheckoutCharges
 import {dedupeBranchBills} from '../branchBillIdentity';
 import {findLedgerBillForReprint} from '../ledgerBill';
 import {allowsFlexibleBranchStock as isSnbFlexibleStockItem} from '../flexibleStock';
-import {automaticDesktopBilling,captureDesktopBill,desktopCheckoutIdentity,finishDesktopCheckout} from '@/lib/desktopBilling';
+import {archiveDesktopConfirmedBill,automaticDesktopBilling,desktopCheckoutIdentity,finishDesktopCheckout} from '@/lib/desktopBilling';
 import { formatBranchQuantity } from '../quantityDisplay';
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import type { ReactNode } from 'react';
@@ -266,7 +266,6 @@ export default function BranchBillingProTab({
   beforeCheckout,
   onOpenCounter,
 }: Props) {
-  const desktopCounter=automaticDesktopBilling()&&(branch==='SNB'||branch==='VRSNB');
   const currentUser = useAuthStore(state => state.currentUser);
   const fetchBranchData = useBranchStore(state => state.fetchBranchData);
   const bills = useBranchOpsStore((s) => s.bills);
@@ -850,7 +849,7 @@ export default function BranchBillingProTab({
     setSaving(true);
     setError('');
     try {
-      if (beforeCheckout && !desktopCounter) await beforeCheckout();
+      if (beforeCheckout) await beforeCheckout();
       let counterSessionId = activeCounterRecord?.counterSessionId || dbCounterSession?.id || null;
 
       // OFFLINE FIX (2026-09-01): per the offline-checkout decision (same
@@ -867,7 +866,7 @@ export default function BranchBillingProTab({
       // cart exactly as already shown on screen, which the cashier and
       // customer already agreed the sale was for.
       const offlineEligible = paymentMode !== 'wallet' && promotionEvaluation.applied.length === 0 && !couponCode;
-      if ((!navigator.onLine && offlineEligible) || (desktopCounter && paymentMode!=='wallet')) {
+      if (!navigator.onLine && offlineEligible) {
         const checkoutSplit = { cash: roundMoney(Number(split.cash || 0)), upi: roundMoney(Number(split.upi || 0)), card: roundMoney(Number(split.card || 0)) };
         if (paymentMode === 'split' && roundMoney(checkoutSplit.cash + checkoutSplit.upi + checkoutSplit.card) !== roundMoney(total)) {
           throw new Error('Split payment must exactly match the bill total.');
@@ -937,18 +936,8 @@ export default function BranchBillingProTab({
           pendingSync: true,
         };
         const chargePayments=Object.entries(paymentRows.reduce((acc,row)=>{acc[row.mode]=(acc[row.mode]||0)+row.amount;return acc;},{} as Record<string,number>)).map(([mode,amount])=>({mode,amount:roundMoney(amount-corePaymentRows.filter(r=>r.mode===mode).reduce((sum,r)=>sum+r.amount,0))})).filter(r=>r.amount>0);
-        let desktopResult;
-        if(desktopCounter){
-          const {billNo:_number,invoiceNo:_invoice,...receipt}=draftBill;
-
-          desktopResult=await captureDesktopBill({kind:'branch-sale',family:branch as 'SNB'|'VRSNB',key:idempotencyKey,rpc:'complete_branch_promotional_checkout_v1',receipt,
-            args:{p_branch:branch,p_items:canonicalItems,p_payments:corePaymentRows,p_customer_name:customerName,p_customer_phone:customerPhone,p_salesperson:billingStaff,p_biller:userName,p_manual_discount:canonicalManualDiscount,p_tax:canonicalTax,p_round_off:canonicalCoreRoundOff,p_payment_type:paymentMode==='credit'?'credit':'counter',p_due_date:paymentMode==='credit'?creditDueDate:null,p_notes:paymentMode==='credit'?creditRemarks.trim()||null:null,p_discount_percent:discountPercent,p_coupon_code:couponCode||null,p_idempotency_key:idempotencyKey,p_selected_campaign_ids:promotionEvaluation.applied.map(p=>p.campaignId)},
-            charges:{packing:packingChargeValue,delivery:deliveryChargeValue,payments:chargePayments,purpose:paymentMode==='credit'?'credit_upfront':'bill_collection'}});
-        }
-        const saved=addBill({...draftBill,...(desktopResult?{billNo:desktopResult.data.billNo,invoiceNo:desktopResult.data.invoiceNo,sourceBillId:desktopResult.pending?undefined:desktopResult.data.billId,pendingSync:desktopResult.pending}: {})});
+        const saved = addBill(draftBill);
         setLastBill(saved);
-
-        if(!desktopCounter){
         await useOfflineQueueStore.getState().enqueue('branch_checkout', {
           branch, items: canonicalItems, paymentMode, corePaymentRows, customerName, customerPhone,
           billingStaff, userName, canonicalManualDiscount, canonicalTax, canonicalCoreRoundOff, discountPercent,
@@ -957,7 +946,6 @@ export default function BranchBillingProTab({
           idempotencyKey, provisionalBillNo, provisionalBillId: saved.id,protocol:2,bill:saved,
           charges:{packing:packingChargeValue,delivery:deliveryChargeValue,payments:chargePayments,purpose:paymentMode==='credit'?'credit_upfront':'bill_collection'},
         });
-        }
 
         checkoutIdempotencyRef.current = null; finishDesktopCheckout('branch-counter');
         setCart([]); setCartQuantityDrafts({}); setSalesperson(''); setCashTendered(''); setSplit({ cash: '', upi: '', card: '' }); setCreditCustomerName(''); setCreditCustomerMobile(''); setCreditDueDate(''); setCreditAmountPaid(''); setCreditPaidMode('cash'); setCreditRemarks(''); setSelectedWallet(null); setWalletAmount(0); setWalletOtherMode(null); setWalletAuthorizationSecret(''); setCouponCode(''); setDiscount(''); setPaymentMode(null); setPackingCharge(''); setDeliveryCharge(''); setDiscountReason('');
@@ -1302,6 +1290,11 @@ export default function BranchBillingProTab({
         counterSessionId: counterSessionId || undefined,
       });
       setLastBill(saved);
+      if ((branch === 'SNB' || branch === 'VRSNB') && automaticDesktopBilling()) {
+        void archiveDesktopConfirmedBill(branch, saved.billNo, { ...saved }).catch(error => {
+          console.error('Could not save the desktop bill backup:', error);
+        });
+      }
 
       // Best-effort: persist the packing/delivery charges server-side so the
       // stored bill total/notes match what was printed, and log the discount
