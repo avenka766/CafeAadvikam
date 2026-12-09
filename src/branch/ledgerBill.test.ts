@@ -1,8 +1,15 @@
 import {beforeEach,expect,it,vi} from 'vitest';
 const mock=vi.hoisted(()=>({from:vi.fn(),select:vi.fn(),eq:vi.fn(),limit:vi.fn()}));
 vi.mock('@/lib/supabase',()=>({supabase:{from:mock.from}}));
-import {findLedgerBillForReprint} from './ledgerBill';
+import {findLedgerBillForReprint, ledgerCashierName} from './ledgerBill';
 beforeEach(()=>{vi.clearAllMocks();mock.from.mockReturnValue(mock);mock.select.mockReturnValue(mock);mock.eq.mockReturnValue(mock);});
+it('shows the named counter operator for a shared cashier login and keeps names on older bills',()=>{
+ const shared={biller:'snb-login',cashier_username:'snb-login',cashier_counter:{cashier_display_name:'Counter Operator'}};
+ expect(ledgerCashierName(shared)).toBe('Counter Operator');
+ expect(ledgerCashierName({...shared,biller:'Cashier at Sale'})).toBe('Cashier at Sale');
+ expect(ledgerCashierName({biller:'Historical Cashier'})).toBe('Historical Cashier');
+ expect(ledgerCashierName({biller:null,cashier_username:'saved-login'})).toBe('saved-login');
+});
 const row={id:'main-ledger-id',bill_no:'SNB-43874',invoice_no:43874,bill_type:'counter',total:'655',subtotal:'770',discount:'115.5',round_off:'0.5',created_at:'2026-10-15T14:11:55Z',branch_bill_items:[{item_name:'DILPASAND',quantity:'44',unit:'pcs',unit_price:'17.5',line_total:'770'}],branch_sale_payments:[{payment_mode:'cash',amount:'655'}]};
 it('uses one main-ledger bill even when secondary snapshots repeat',async()=>{
  mock.limit.mockResolvedValue({data:[row],error:null});const bill=await findLedgerBillForReprint('SNB','43874');

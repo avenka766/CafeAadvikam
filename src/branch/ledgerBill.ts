@@ -13,6 +13,8 @@ export type LedgerBillRow = {
   customer_phone: string | null;
   salesperson: string | null;
   biller: string | null;
+  cashier_username?: string | null;
+  cashier_counter?: { cashier_display_name: string | null } | null;
   subtotal: number | string;
   discount: number | string;
   discount_percent?: number | string | null;
@@ -47,6 +49,14 @@ export type LedgerBillRow = {
 // factored out so a duplicate-print can re-fetch and re-map a single fresh
 // row (picking up any Payment Mode Edit / credit conversion made after the
 // tab first loaded) instead of reusing the stale snapshot from mount time.
+export function ledgerCashierName(row: Pick<LedgerBillRow, 'biller' | 'cashier_username' | 'cashier_counter'>) {
+  const biller = row.biller?.trim();
+  const login = row.cashier_username?.trim();
+  const counterName = row.cashier_counter?.cashier_display_name?.trim();
+  const namedBiller = biller && !/^(staff|cashier|biller)$/i.test(biller) && biller.toLowerCase() !== login?.toLowerCase();
+  return (namedBiller ? biller : counterName || login || biller) || '';
+}
+
 export function mapLedgerBillRow(row: LedgerBillRow, branch: Branch): BranchBillRecord {
   const items = (row.branch_bill_items || []).map((item) => ({
     itemName: item.item_name,
@@ -100,7 +110,7 @@ export function mapLedgerBillRow(row: LedgerBillRow, branch: Branch): BranchBill
     promotionIds: row.promotion_ids || [],
     walletCashback: num(row.wallet_cashback),
     salesperson: row.salesperson || 'Staff',
-    biller: row.biller || 'Staff',
+    biller: ledgerCashierName(row) || 'Staff',
     createdAt: row.created_at,
     printCount: row.status === 'duplicate_printed' ? 2 : 1,
     status: row.status === 'duplicate_printed' ? 'Duplicate Bill' : row.status === 'returned' ? 'Returned' : 'Original Bill',

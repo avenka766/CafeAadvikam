@@ -364,8 +364,8 @@ export default function BranchDashboard({ branch }: Props) {
         </>
       )}
       <div className={cn('flex h-full min-h-0 flex-col p-1.5 sm:p-2', native && 'owner-native-body')}>
-        {tabStripExpanded && (
-          <div className="mb-1.5 flex shrink-0 items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white/70 px-2 py-1.5 shadow-sm">
+        {(!native && branch === 'SNB' || tabStripExpanded) && (
+          <nav aria-label="Branch tabs" className="mb-1.5 flex shrink-0 items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white/70 px-2 py-1.5 shadow-sm">
             <button
               type="button"
               aria-label="Refresh branch data"
@@ -401,7 +401,7 @@ export default function BranchDashboard({ branch }: Props) {
                   </button>
                 );
               })}
-          </div>
+          </nav>
         )}
         <main className={cn('h-full min-h-0 min-w-0 flex-1 overflow-hidden border border-slate-200 bg-white/70 shadow-lg shadow-slate-200/50', tab === 'bill' ? 'rounded-[1.35rem]' : 'rounded-[1.6rem]')}>
           <div className={cn('h-full min-h-0', tab === 'bill' ? 'p-1 sm:p-1.5' : 'branch-compact-tab overflow-hidden p-1.5 sm:p-2')}>
