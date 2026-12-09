@@ -313,7 +313,10 @@ function AppRoutes() {
 
   return (
     <>
-      {!['audit', 'finance'].includes(currentUser?.role || '') && <OfflineBanner showStaffQueue={!isPublicRoute} />}
+      {!['audit', 'finance'].includes(currentUser?.role || '') && <OfflineBanner
+        showStaffQueue={!isPublicRoute}
+        showOtherStaffQueue={!['/branch/snb', '/admin-snb', '/bakery/receive/snb'].includes(location.pathname)}
+      />}
       {useWorkspaceChrome && !isLandingRoute && location.pathname !== '/order' && location.pathname !== '/our-craft' && <Header />}
       {useWorkspaceChrome && currentUser && !isPublicRoute ? (
         <WorkspaceChrome>{routes}</WorkspaceChrome>
