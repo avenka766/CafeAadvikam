@@ -3,7 +3,7 @@ import {saveAdvanceCreation,pendingAdvanceCreation,finishAdvanceCreation} from '
 import {pendingBranchReturn} from '../returnRequest';
 import {returnableItems,returnItemKey} from '../returnableItems';
 import {shareInFlightRead} from '@/lib/shareInFlightRead';
-import {mapLedgerBillRow, type LedgerBillRow} from '../ledgerBill';
+import {LEDGER_BILL_SELECT, mapLedgerBillRow, type LedgerBillRow} from '../ledgerBill';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import {
@@ -187,6 +187,8 @@ function printAdvanceSalesOrder(payload: {
   if (win) { win.document.write(html); win.document.close(); }
 }
 
+const HISTORY_BILL_SELECT = `${LEDGER_BILL_SELECT}, cashier_username, cashier_counter:branch_counter_sessions!branch_bill_headers_counter_session_id_fkey(cashier_display_name)`;
+
 export function BranchBillHistoryProTab({ branch }: ModuleProps) {
   const { bills, markBillDuplicate } = useBranchOpsStore();
   const { currentUser } = useAuthStore();
@@ -198,83 +200,66 @@ export function BranchBillHistoryProTab({ branch }: ModuleProps) {
   const [historyPage, setHistoryPage] = useState(1);
   const isVRSNB = branch === 'VRSNB';
 
-  // PERF FIX (2026-09-26): "all the dashboard and tabs are getting
-  // [statement timeout]" — this used to always fetch up to 8 000 bill
-  // headers (18 months, previously a no-op bound since the app itself is
-  // only ~5 months old), each row joined against branch_bill_items AND
-  // branch_sale_payments via a correlated subquery. Confirmed live via
-  // EXPLAIN ANALYZE: ~700ms for ONE 1000-row page of that join — SNB alone
-  // has 36,000+ bills, so this screen always hit the full 8-page ceiling,
-  // every single time any SNB staff opened Bill History (several times a
-  // day, every day). Both quantity totals and payment-mode labels in the
-  // collapsed row genuinely need the joined data (not just the
-  // click-to-expand detail), so the join itself can't be dropped without
-  // changing what the list shows — instead, default the window to a much
-  // narrower 30 days (which safely stays under one page for normal day-to-
-  // day lookup) with an explicit "Load older bills" widen control for the
-  // rarer case of searching further back.
-  const HISTORY_WINDOW_OPTIONS = [
+  const historyWindowOptions = [
     { label: '30 Days', months: 1 },
     { label: '3 Months', months: 3 },
     { label: '18 Months', months: 18 },
   ];
   const [historyWindowMonths, setHistoryWindowMonths] = useState(1);
+  const [hasNextLedgerPage, setHasNextLedgerPage] = useState(false);
+  const [reloadHistory, setReloadHistory] = useState(0);
+  const historyPageSize = 50;
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    setLoadingLedger(true);
+    setLedgerMessage('');
+    setLedgerBills([]);
     const load = async () => {
-      setLoadingLedger(true);
-      setLedgerMessage('');
-      const allRows: LedgerBillRow[] = [];
-      let loadError: { message: string } | null = null;
-      const historyCutoff = new Date();
-      historyCutoff.setMonth(historyCutoff.getMonth() - historyWindowMonths);
-      const historyCutoffIso = historyCutoff.toISOString();
-      for (let from = 0; from < 8000; from += 1000) {
-        const { data, error } = await supabase
-          .from('branch_bill_headers')
-          .select('id, bill_no, invoice_no, bill_type, customer_name, customer_phone, salesperson, biller, subtotal, discount, discount_percent, tax, round_off, total, tendered, balance, status, created_at, branch_bill_items(item_name, quantity, unit, unit_price, discount, tax, line_total), branch_sale_payments(payment_mode, amount)')
-          .eq('branch', branch)
-          .neq('bill_type', 'return')
-          .gte('created_at', historyCutoffIso)
-          .order('created_at', { ascending: false })
-          .range(from, from + 999);
-        if (error) { loadError = error; break; }
-        const page = (data || []) as LedgerBillRow[];
-        allRows.push(...page);
-        if (page.length < 1000) break;
+      const cutoff = new Date();
+      if (historyWindowMonths === 1) cutoff.setDate(cutoff.getDate() - 30);
+      else cutoff.setMonth(cutoff.getMonth() - historyWindowMonths);
+      const from = (historyPage - 1) * historyPageSize;
+      const term = query.trim();
+      let request = supabase.from('branch_bill_headers')
+        .select(term ? HISTORY_BILL_SELECT + ', cashier_match:branch_counter_sessions!branch_bill_headers_counter_session_id_fkey()' : HISTORY_BILL_SELECT)
+        .eq('branch', branch)
+        .neq('bill_type', 'return')
+        .not('bill_no', 'like', '*-RET-*')
+        .gte('created_at', cutoff.toISOString());
+      if (term) {
+        const pattern = '%' + term.replace(/[\\%_*]/g, '\\$&') + '%';
+        const fields = ['bill_no', 'biller', 'cashier_username', ...(!isVRSNB ? ['salesperson'] : [])];
+        request = request.filter('cashier_match.cashier_display_name', 'ilike', pattern)
+          .or([...fields.map(column => column + '.ilike.' + JSON.stringify(pattern)), 'cashier_match.not.is.null'].join(','));
       }
-
-      if (!active) return;
-      if (loadError) {
-        const missingLedger = /branch_bill_headers|does not exist|schema cache/i.test(loadError.message);
-        setLedgerBills([]);
-        setLedgerMessage(missingLedger
-          ? 'Supabase bill ledger is not installed yet. Run 20260614_branch_core_tables.sql and 20260614_branch_atomic_checkout_rpc.sql, then this history will load from Supabase.'
-          : `Could not load Supabase bill history: ${loadError.message}`);
-        setLoadingLedger(false);
-        return;
+      try {
+        const { data, error } = await request.order('created_at', { ascending: false })
+          .order('id', { ascending: false }).range(from, from + historyPageSize).abortSignal(controller.signal);
+        if (controller.signal.aborted) return;
+        if (error) throw new Error(error.message);
+        const rows = (data ?? []) as LedgerBillRow[];
+        setHasNextLedgerPage(rows.length > historyPageSize);
+        setLedgerBills(rows.slice(0, historyPageSize).map(row => mapLedgerBillRow(row, branch)));
+      } catch {
+        if (!controller.signal.aborted) {
+          setLedgerMessage('Could not load bill history. Showing bills saved on this device.');
+          setHasNextLedgerPage(false);
+        }
+      } finally {
+        if (!controller.signal.aborted) setLoadingLedger(false);
       }
-
-      const mapped = allRows.map((row) => mapLedgerBillRow(row, branch));
-
-      setLedgerBills(mapped);
-      setLoadingLedger(false);
     };
+    const timer = window.setTimeout(() => void load(), query.trim() ? 200 : 0);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [branch, historyWindowMonths, historyPage, query, isVRSNB, reloadHistory]);
 
-    void load();
-    return () => { active = false; };
-  }, [branch, historyWindowMonths]);
-
-  const sourceRows = ledgerBills.length > 0 ? ledgerBills : bills.filter((b) => b.branch === branch);
-  const rows = sourceRows.filter((b) => {
-    const q = query.trim().toLowerCase();
-    return b.branch === branch && !b.billNo.includes('-RET-') && (!q || b.billNo.toLowerCase().includes(q) || b.biller.toLowerCase().includes(q) || (!isVRSNB && b.salesperson.toLowerCase().includes(q)));
-  });
-  const historyPageSize = 50;
-  const historyPageCount = Math.max(1, Math.ceil(rows.length / historyPageSize));
-  const pagedRows = rows.slice((historyPage - 1) * historyPageSize, historyPage * historyPageSize);
-  useEffect(() => setHistoryPage(1), [query, branch]);
+  const search = query.trim().toLowerCase();
+  const cachedRows = ledgerMessage ? bills.filter(b => b.branch === branch && !b.billNo.includes('-RET-')
+    && (!search || [b.billNo, b.biller, ...(!isVRSNB ? [b.salesperson] : [])].some(value => value.toLowerCase().includes(search)))) : [];
+  const offset = (historyPage - 1) * historyPageSize;
+  const pagedRows = ledgerMessage ? cachedRows.slice(offset, offset + historyPageSize) : ledgerBills;
+  const hasNextPage = ledgerMessage ? cachedRows.length > offset + historyPageSize : hasNextLedgerPage;
   const [reprintingId, setReprintingId] = useState<string | null>(null);
   // BUG FIX: this used to print whatever bill object was captured in
   // ledgerBills at tab-mount time and mark it duplicate only in the local,
@@ -295,7 +280,7 @@ export function BranchBillHistoryProTab({ branch }: ModuleProps) {
     try {
       const { data, error } = await supabase
         .from('branch_bill_headers')
-        .select('id, bill_no, invoice_no, bill_type, customer_name, customer_phone, salesperson, biller, subtotal, discount, discount_percent, tax, round_off, total, tendered, balance, status, created_at, branch_bill_items(item_name, quantity, unit, unit_price, discount, tax, line_total), branch_sale_payments(payment_mode, amount)')
+        .select(HISTORY_BILL_SELECT)
         .eq('branch', branch)
         .eq('id', bill.id)
         .maybeSingle();
@@ -326,22 +311,22 @@ export function BranchBillHistoryProTab({ branch }: ModuleProps) {
       setReprintingId(null);
     }
   };
-  return <Section title="Bill History" icon={<History className="size-5"/>} action={<div className="relative"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400"/><Input value={query} onChange={(e)=>setQuery(e.target.value)} placeholder={isVRSNB ? 'Search bill or cashier' : 'Search bill, salesperson or cashier'} className="pl-9"/></div>}>
+  return <Section title="Bill History" icon={<History className="size-5"/>} action={<div className="relative"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400"/><Input value={query} onChange={(e)=>{setQuery(e.target.value); setHistoryPage(1);}} placeholder={isVRSNB ? 'Search bill or cashier' : 'Search bill, salesperson or cashier'} className="pl-9"/></div>}>
     <div className="mb-2 flex flex-wrap items-center gap-1.5">
       <span className="text-[10px] font-black uppercase tracking-wide text-slate-500">Showing</span>
-      {HISTORY_WINDOW_OPTIONS.map(opt => (
-        <button key={opt.months} type="button" onClick={()=>setHistoryWindowMonths(opt.months)} className={cn('rounded-full border px-2.5 py-1 text-[11px] font-black transition-colors', historyWindowMonths===opt.months ? 'border-slate-950 bg-slate-950 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50')}>
+      {historyWindowOptions.map(opt => (
+        <button key={opt.months} type="button" onClick={()=>{setHistoryWindowMonths(opt.months); setHistoryPage(1);}} className={cn('rounded-full border px-2.5 py-1 text-[11px] font-black transition-colors', historyWindowMonths===opt.months ? 'border-slate-950 bg-slate-950 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50')}>
           {opt.label}
         </button>
       ))}
     </div>
     {ledgerMessage && <p className="mb-2 rounded-xl bg-amber-50 px-3 py-2 text-sm font-black text-amber-800">{ledgerMessage}</p>}
     {loadingLedger && <p className="mb-2 rounded-xl bg-slate-50 px-3 py-2 text-sm font-black text-slate-500">Loading bill history from Supabase...</p>}
-    {!loadingLedger && query.trim() && rows.length === 0 && historyWindowMonths < 18 && (
-      <p className="mb-2 rounded-xl bg-blue-50 px-3 py-2 text-sm font-black text-blue-800">No match in the last {HISTORY_WINDOW_OPTIONS.find(o=>o.months===historyWindowMonths)?.label.toLowerCase()} — try widening the range above to search further back.</p>
+    {!loadingLedger && !ledgerMessage && query.trim() && pagedRows.length === 0 && historyWindowMonths < 18 && (
+      <p className="mb-2 rounded-xl bg-blue-50 px-3 py-2 text-sm font-black text-blue-800">No match in the last {historyWindowOptions.find(o=>o.months===historyWindowMonths)?.label.toLowerCase()} — try widening the range above to search further back.</p>
     )}
-    <div className="overflow-auto rounded-xl border border-slate-200"><table className={cn('w-full text-sm', isVRSNB ? 'min-w-[820px]' : 'min-w-[920px]')}><thead className="sticky top-0 z-10 bg-slate-50"><tr className="text-left text-[10px] uppercase tracking-wide text-slate-500"><th className="p-2">Bill</th><th className="p-2">Time</th>{!isVRSNB && <th className="p-2">Salesperson</th>}<th className="p-2">Cashier</th><th className="p-2">Mode</th><th className="p-2 text-right">Qty</th><th className="p-2 text-right">Total</th><th className="p-2">Status</th><th className="p-2 text-right">Action</th></tr></thead><tbody>{rows.length === 0 ? <tr><td colSpan={isVRSNB ? 8 : 9} className="p-6 text-center font-bold text-slate-500">No bills found.</td></tr> : pagedRows.map((b)=><Fragment key={b.id}><tr className="border-t"><td className="p-2 font-black"><button className="inline-flex items-center gap-1" onClick={()=>setExpandedBillId(expandedBillId===b.id?null:b.id)}><ChevronDown className={cn('size-4 transition',expandedBillId===b.id&&'rotate-180')}/>{b.billNo}</button></td><td className="p-2 text-xs">{new Date(b.createdAt).toLocaleString('en-IN')}</td>{!isVRSNB && <td className="p-2">{b.salesperson}</td>}<td className="p-2">{b.biller}</td><td className="p-2 uppercase">{b.paymentMode}</td><td className="p-2 text-right font-black">{b.items.reduce((sum,item)=>sum+item.quantity,0)}</td><td className="p-2 text-right font-black">{money(b.total)}</td><td className="p-2"><span className={cn('rounded-full px-2 py-1 text-[10px] font-black', b.printCount > 1 ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700')}>{b.printCount > 1 ? 'Duplicate' : 'Original'}</span></td><td className="p-2 text-right"><SoftButton onClick={()=>void reprint(b)} disabled={reprintingId===b.id} className="min-h-8 px-2 py-1 text-xs"><Printer className="size-3.5"/>{reprintingId===b.id ? 'Printing...' : 'Duplicate'}</SoftButton></td></tr>{expandedBillId===b.id&&<tr className="border-t bg-slate-50"><td colSpan={isVRSNB?8:9} className="p-2"><div className="overflow-x-auto"><table className="w-full min-w-[620px] text-xs"><thead><tr className="text-left uppercase text-slate-500"><th className="p-2">Item</th><th className="p-2 text-right">Qty</th><th className="p-2">Unit</th><th className="p-2 text-right">Unit Price</th><th className="p-2 text-right">Discount</th><th className="p-2 text-right">Tax</th><th className="p-2 text-right">Line Revenue</th></tr></thead><tbody>{b.items.map((item,index)=><tr key={`${item.itemName}-${index}`} className="border-t"><td className="p-2 font-bold">{item.itemName}</td><td className="p-2 text-right">{item.quantity}</td><td className="p-2">{item.unit}</td><td className="p-2 text-right">{money(item.price)}</td><td className="p-2 text-right">{money(item.discount||0)}</td><td className="p-2 text-right">{money(item.tax||0)}</td><td className="p-2 text-right font-black">{money(item.lineTotal)}</td></tr>)}</tbody></table></div></td></tr>}</Fragment>)}</tbody></table></div>
-    {rows.length>historyPageSize&&<div className="mt-2 flex items-center justify-between text-xs font-bold"><span>Showing {(historyPage-1)*historyPageSize+1}-{Math.min(historyPage*historyPageSize,rows.length)} of {rows.length}</span><div className="flex gap-2"><button disabled={historyPage===1} onClick={()=>setHistoryPage((page)=>Math.max(1,page-1))} className="rounded-lg border p-2 disabled:opacity-40"><ChevronLeft className="size-4"/></button><button disabled={historyPage===historyPageCount} onClick={()=>setHistoryPage((page)=>Math.min(historyPageCount,page+1))} className="rounded-lg border p-2 disabled:opacity-40"><ChevronRight className="size-4"/></button></div></div>}
+    <div className="overflow-auto rounded-xl border border-slate-200"><table className={cn('w-full text-sm', isVRSNB ? 'min-w-[820px]' : 'min-w-[920px]')}><thead className="sticky top-0 z-10 bg-slate-50"><tr className="text-left text-[10px] uppercase tracking-wide text-slate-500"><th className="p-2">Bill</th><th className="p-2">Time</th>{!isVRSNB && <th className="p-2">Salesperson</th>}<th className="p-2">Cashier</th><th className="p-2">Mode</th><th className="p-2 text-right">Qty</th><th className="p-2 text-right">Total</th><th className="p-2">Status</th><th className="p-2 text-right">Action</th></tr></thead><tbody>{pagedRows.length === 0 ? <tr><td colSpan={isVRSNB ? 8 : 9} className="p-6 text-center font-bold text-slate-500">{loadingLedger ? "Loading bills…" : "No bills found."}</td></tr> : pagedRows.map((b)=><Fragment key={b.id}><tr className="border-t"><td className="p-2 font-black"><button className="inline-flex items-center gap-1" onClick={()=>setExpandedBillId(expandedBillId===b.id?null:b.id)}><ChevronDown className={cn('size-4 transition',expandedBillId===b.id&&'rotate-180')}/>{b.billNo}</button></td><td className="p-2 text-xs">{new Date(b.createdAt).toLocaleString('en-IN')}</td>{!isVRSNB && <td className="p-2">{b.salesperson}</td>}<td className="p-2">{b.biller}</td><td className="p-2 uppercase">{b.paymentMode}</td><td className="p-2 text-right font-black">{b.items.reduce((sum,item)=>sum+item.quantity,0)}</td><td className="p-2 text-right font-black">{money(b.total)}</td><td className="p-2"><span className={cn('rounded-full px-2 py-1 text-[10px] font-black', b.printCount > 1 ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700')}>{b.printCount > 1 ? 'Duplicate' : 'Original'}</span></td><td className="p-2 text-right"><SoftButton onClick={()=>void reprint(b)} disabled={reprintingId===b.id} className="min-h-8 px-2 py-1 text-xs"><Printer className="size-3.5"/>{reprintingId===b.id ? 'Printing...' : 'Duplicate'}</SoftButton></td></tr>{expandedBillId===b.id&&<tr className="border-t bg-slate-50"><td colSpan={isVRSNB?8:9} className="p-2"><div className="overflow-x-auto"><table className="w-full min-w-[620px] text-xs"><thead><tr className="text-left uppercase text-slate-500"><th className="p-2">Item</th><th className="p-2 text-right">Qty</th><th className="p-2">Unit</th><th className="p-2 text-right">Unit Price</th><th className="p-2 text-right">Discount</th><th className="p-2 text-right">Tax</th><th className="p-2 text-right">Line Revenue</th></tr></thead><tbody>{b.items.map((item,index)=><tr key={`${item.itemName}-${index}`} className="border-t"><td className="p-2 font-bold">{item.itemName}</td><td className="p-2 text-right">{item.quantity}</td><td className="p-2">{item.unit}</td><td className="p-2 text-right">{money(item.price)}</td><td className="p-2 text-right">{money(item.discount||0)}</td><td className="p-2 text-right">{money(item.tax||0)}</td><td className="p-2 text-right font-black">{money(item.lineTotal)}</td></tr>)}</tbody></table></div></td></tr>}</Fragment>)}</tbody></table></div>
+    {(historyPage > 1 || hasNextPage || ledgerMessage) && <div className="mt-2 flex items-center justify-between text-xs font-bold"><span>Page {historyPage}</span><div className="flex gap-2">{ledgerMessage && <button type="button" onClick={() => {setHistoryPage(1); setReloadHistory(n => n + 1);}} className="rounded-lg border px-3 py-2">Retry</button>}<button aria-label="Previous page" disabled={loadingLedger || historyPage === 1} onClick={() => setHistoryPage(page => page - 1)} className="rounded-lg border p-2 disabled:opacity-40"><ChevronLeft className="size-4"/></button><button aria-label="Next page" disabled={loadingLedger || !hasNextPage} onClick={() => setHistoryPage(page => page + 1)} className="rounded-lg border p-2 disabled:opacity-40"><ChevronRight className="size-4"/></button></div></div>}
   </Section>;
 }
 
@@ -1908,8 +1893,8 @@ export function CashierClosureTab({ branch, source = 'branch' }: ModuleProps) {
   // completely separate component (AdminSNBDashboard.tsx /
   // AdminVRSNBDashboard.tsx each have their own local CashierClosureTab),
   // so it's structurally untouched by this and keeps showing everything.
-  const isCashierView = source === 'branch';
   const { currentUser } = useAuthStore();
+  const isCashierView = source === 'branch' || (source === 'snb-order' && branch === 'SNB' && currentUser?.role === 'receiver_snb');
   const cashOnly = branch === 'SNB' && currentUser?.role === 'branch_snb' && isCashierView;
   const reportUpiVariance = branch === 'SNB' || branch === 'VRSNB';
   const { bills, returns, cashierClosures, purchasePayments, cashMovements, counterOpenings, expenses, bankDeposits, addCashierClosure, openCounter, closeCounter, addNotification } = useBranchOpsStore();
@@ -2223,7 +2208,7 @@ export function CashierClosureTab({ branch, source = 'branch' }: ModuleProps) {
   const cashMatches = Math.abs(diff) < 0.01;
   const upiMatches = upiAuditEntered && Math.abs(upiDifference) < 0.01;
   const needsUpi = reportUpiVariance || !cashOnly;
-  const upiRemarksRequired = !reportUpiVariance && Math.abs(upiDifference) >= 0.01;
+  const upiRemarksRequired = !isCashierView && !reportUpiVariance && Math.abs(upiDifference) >= 0.01;
   const closureAuditComplete = (cashOnly ? validCount : Number.isFinite(countedCash) && countedCash >= 0) &&
     (!needsUpi || (upiAuditEntered && Number.isFinite(actualUpi) && actualUpi >= 0));
   const closureMatches = closureAuditComplete && cashMatches && (!needsUpi || upiMatches);
@@ -2391,8 +2376,8 @@ export function CashierClosureTab({ branch, source = 'branch' }: ModuleProps) {
     addCashierClosure({ branch, cashier: auditActor, cashierUserId: currentUser?.id, counterSessionId: activeSessionId, grossSales: grossSalesBeforeDiscount, netSales, openingCash: Number(opening || 0), closingCash: countedCash, expectedCash: expected, difference: diff, cash, upi, actualUpi, upiDifference, upiNotes: upiAuditNotes.trim(), card, returns: refunds, discounts, billsCount: effectiveBillCount, duplicateBills: duplicate, creditSales: creditSalesTotal, creditCollections: creditCollectionTotal, notes });
     closeCounter(branch, todayIso(), auditActor, currentUser?.id);
     setDbCounterSession(null);
-    addNotification({ branch, type: 'closure', title: `${isSnbOrder ? 'SNB Order' : branch} cashier counter closed`, details: cashOnly ? `${auditActor} submitted cash denominations.` : `${auditActor} closed the counter. Collection ${money(totalCollection)}; cash difference ${money(diff)}; UPI difference ${money(upiDifference)}.`, raisedBy: auditActor });
-    if (cashOnly) printThermalClosure(); else printClosure({ silent: true });
+    addNotification({ branch, type: 'closure', title: `${isSnbOrder ? 'SNB Order' : branch} cashier counter closed`, details: isCashierView ? `${auditActor} submitted the closure count.` : `${auditActor} closed the counter. Collection ${money(totalCollection)}; cash difference ${money(diff)}; UPI difference ${money(upiDifference)}.`, raisedBy: auditActor });
+    if (isCashierView) printThermalClosure(); else printClosure({ silent: true });
     setOpenSavedMessage('');
     setSavedMessage('Cashier closure saved. The counter is now closed and can be opened again.');
     setOpening('0');
@@ -2549,7 +2534,7 @@ export function CashierClosureTab({ branch, source = 'branch' }: ModuleProps) {
     expected, counted: countedCash, difference: diff,
     billsCount: effectiveBillCount,
     closedAt: new Date().toISOString(),
-    cashOnly,
+    cashOnly: isCashierView,
     closingDenominations: closeDenominations,
   });
 
@@ -2655,7 +2640,7 @@ export function CashierClosureTab({ branch, source = 'branch' }: ModuleProps) {
           <button onClick={() => { void fetchCreditSales(branch,creditFrom,creditUntil); void fetchCreditPayments(branch,creditFrom,creditUntil); void loadClosureLedger(); void loadOpenSession(); void loadCounterSnapshot(); }} disabled={ledgerLoading} className="h-11 rounded-xl border border-border bg-card px-3 text-sm font-bold flex items-center gap-2 active:scale-95 disabled:opacity-50">
             <RotateCcw className={cn("size-4", ledgerLoading && "animate-spin")} />Refresh
           </button>
-          {!cashOnly && <button onClick={() => printClosure()} className="h-11 rounded-xl bg-primary px-4 text-sm font-black text-primary-foreground flex items-center gap-2 active:scale-95">
+          {!isCashierView && <button onClick={() => printClosure()} className="h-11 rounded-xl bg-primary px-4 text-sm font-black text-primary-foreground flex items-center gap-2 active:scale-95">
             <Printer className="size-4" />Print Closure (A4)
           </button>}
           <button onClick={() => printThermalClosure()} className="h-11 rounded-xl border border-primary/40 bg-card px-4 text-sm font-black text-primary flex items-center gap-2 active:scale-95">
@@ -2690,13 +2675,13 @@ export function CashierClosureTab({ branch, source = 'branch' }: ModuleProps) {
           </div>
           <p className="mt-2 text-sm font-bold text-muted-foreground">{isCashierView ? 'Count the cash in the drawer.' : `Cash ${money(cash)} - UPI ${money(upi)} - Card ${money(card)}`}</p>
         </div>
-        <div className={cn('rounded-3xl border p-4 shadow-soft', closureAuditComplete ? (closureMatches ? 'border-emerald-200 bg-emerald-50' : 'border-red-200 bg-red-50') : 'border-slate-200 bg-slate-50')}>
+        <div className={cn('rounded-3xl border p-4 shadow-soft', !isCashierView && closureAuditComplete ? (closureMatches ? 'border-emerald-200 bg-emerald-50' : 'border-red-200 bg-red-50') : 'border-slate-200 bg-slate-50')}>
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-[10px] font-black uppercase tracking-[0.18em] text-muted-foreground">Step 3</p>
               <h3 className="font-display text-lg font-black text-foreground">Close Counter</h3>
             </div>
-            {closureMatches ? <CheckCircle2 className="size-6 text-emerald-600" /> : <WalletCards className="size-6 text-slate-600" />}
+            {!isCashierView && closureMatches ? <CheckCircle2 className="size-6 text-emerald-600" /> : <WalletCards className="size-6 text-slate-600" />}
           </div>
           <p className="mt-2 text-sm font-bold text-muted-foreground">
             {isCashierView
@@ -2867,7 +2852,7 @@ export function CashierClosureTab({ branch, source = 'branch' }: ModuleProps) {
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-[10px] font-black uppercase tracking-widest text-blue-700">UPI audit</p>
-                <p className="text-xs font-bold text-muted-foreground">Compare the UPI app or settlement amount with the system total.</p>
+                <p className="text-xs font-bold text-muted-foreground">{isCashierView ? 'Enter the amount shown in the UPI app or settlement.' : 'Compare the UPI app or settlement amount with the system total.'}</p>
               </div>
               <Smartphone className="size-5 text-blue-700" />
             </div>
@@ -2887,10 +2872,10 @@ export function CashierClosureTab({ branch, source = 'branch' }: ModuleProps) {
                 placeholder="Enter amount shown in UPI settlement"
               />
             </Field>
-            <div className={cn('rounded-2xl px-3 py-3 flex items-center justify-between border', !upiAuditEntered ? 'bg-slate-50 border-slate-200 text-slate-600' : upiMatches ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-red-50 border-red-200 text-red-700')}>
+            {!isCashierView && <div className={cn('rounded-2xl px-3 py-3 flex items-center justify-between border', !upiAuditEntered ? 'bg-slate-50 border-slate-200 text-slate-600' : upiMatches ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-red-50 border-red-200 text-red-700')}>
               <span className="text-sm font-black">UPI Difference</span>
               <span className="font-display text-xl font-black tabular-nums">{upiAuditEntered ? money(upiDifference) : '-'}</span>
-            </div>
+            </div>}
             <Textarea
               value={upiAuditNotes}
               onChange={(e)=>{ setUpiAuditNotes(e.target.value); setSavedMessage(''); }}
@@ -2900,12 +2885,12 @@ export function CashierClosureTab({ branch, source = 'branch' }: ModuleProps) {
             {upiAuditEntered && upiRemarksRequired && upiAuditNotes.trim().length < 3 && (
               <p className="text-xs font-black text-red-700">Remarks are required because the UPI amount does not match.</p>
             )}
-            {reportUpiVariance && upiAuditEntered && !upiMatches && (
+            {!isCashierView && reportUpiVariance && upiAuditEntered && !upiMatches && (
               <p className="text-xs font-semibold text-amber-800">You can close the counter. {branch} Admin will see the entered amount and the difference.</p>
             )}
           </div>}
 
-          <Textarea value={notes} onChange={(e)=>setNotes(e.target.value)} placeholder={cashOnly ? "Closure notes (optional)" : "General closure notes and cash shortage/excess reason..."} rows={3} />
+          <Textarea value={notes} onChange={(e)=>setNotes(e.target.value)} placeholder={isCashierView ? "Closure notes (optional)" : "General closure notes and cash shortage/excess reason..."} rows={3} />
         </div>
       </div>
 
