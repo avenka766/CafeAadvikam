@@ -55,7 +55,7 @@ const KIND_LABELS: Record<string, string> = {
   store_stock_edit: 'Store raw-material stock edit',
 };
 
-export default function OfflineBanner({showStaffQueue = true}: {showStaffQueue?: boolean}) {
+export default function OfflineBanner({showStaffQueue = true, showOtherStaffQueue = true}: {showStaffQueue?: boolean; showOtherStaffQueue?: boolean}) {
   const [offline, setOffline] = useState(!connectionIsOnline());
   const [backOnline,setBackOnline]=useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -81,7 +81,9 @@ export default function OfflineBanner({showStaffQueue = true}: {showStaffQueue?:
     return()=>{clearTimeout(notice);clearTimeout(timeout);clearInterval(retry);controller?.abort();window.removeEventListener('offline',goOffline);window.removeEventListener('online',goOnline);window.removeEventListener(CONNECTIVITY_EVENT,changed);};
   }, []);
 
-  const visible = pending.filter(entry => entry.anonymous ? !currentUserId : Boolean(showStaffQueue && currentUserId));
+  const visible = pending.filter(entry => entry.anonymous ? !currentUserId : Boolean(
+    showStaffQueue && currentUserId && (showOtherStaffQueue || !entry.staffId || entry.staffId === currentUserId)
+  ));
   const eligible = visible.filter(entry => !entry.staffId || entry.staffId === currentUserId);
   const pendingCount = visible.length;
   const failed = eligible.filter((e) => e.attempts > 0);

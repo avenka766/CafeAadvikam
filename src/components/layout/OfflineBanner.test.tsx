@@ -52,3 +52,12 @@ it('shows staff failures only to their operator and keeps public pages clear of 
  await act(async()=>root.render(<OfflineBanner showStaffQueue={false}/>));
  expect(host.textContent).toBe('');
 });
+it('hides the other-staff notice on SNB while keeping the current cashier’s sync status',async()=>{
+ queue.pending=[{id:'1',staffId:'another-cashier',attempts:0}];
+ await act(async()=>root.render(<OfflineBanner showOtherStaffQueue={false}/>));
+ expect(host.textContent).toBe('');
+ expect(queue.pending).toHaveLength(1);
+ queue.staffId='another-cashier';
+ await act(async()=>root.render(<OfflineBanner showOtherStaffQueue={false}/>));
+ expect(host.textContent).toContain('Waiting to sync 1 change from your session');
+});

@@ -145,7 +145,7 @@ export default function Header() {
               <RefreshCw className={cn('size-3.5', branchRefreshing && 'animate-spin')} />
             </button>
           )}
-          {(isBranchCounterRoute || isCafeBillerRoute) && (
+          {((isBranchCounterRoute && !location.pathname.startsWith('/branch/snb')) || isCafeBillerRoute) && (
             <button
               type="button"
               onClick={toggleSnbTabStrip}
