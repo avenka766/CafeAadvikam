@@ -122,10 +122,11 @@ export default function BranchDashboard({ branch }: Props) {
       : isAdminUser;
   const canViewSalespersonReport = branch === 'SNB' ? isSnbAdmin : branch === 'VRSNB' ? isVrsnbAdmin : isAdminUser;
   const tabs = useMemo(() => BASE_TABS.filter((t) => {
+    if (branch === 'SNB' && t.id === 'history') return false;
     if (t.id === 'reports') return canViewReports;
     if (t.id === 'salesperson') return canViewSalespersonReport;
     return !t.adminOnly || isAdminUser;
-  }), [canViewReports, canViewSalespersonReport, isAdminUser]);
+  }), [branch, canViewReports, canViewSalespersonReport, isAdminUser]);
   const requestedTab = searchParams.get('tab') as TabId | null;  const tab: TabId = requestedTab && tabs.some((t) => t.id === requestedTab) ? requestedTab : 'bill';
   const activeScopes=useMemo(()=>Array.from(new Set([...dashboardReadScopes(tab),'advance' as const])),[tab]);
   const activeScopesRef=useRef(activeScopes);activeScopesRef.current=activeScopes;
