@@ -121,7 +121,7 @@ export function POCard({ po, onConvert }: { po: StorePurchaseOrder; onConvert: (
             </span>
           </div>
           <p className="text-[11px] font-body text-muted-foreground mt-0.5 truncate">
-            {po.supplierName} · {po.lineItems.length} item{po.lineItems.length === 1 ? '' : 's'} · ₹{Math.round(po.grandTotal)}
+              {po.supplierName} · {po.lineItems.length} item{po.lineItems.length === 1 ? '' : 's'} · ₹{po.grandTotal.toFixed(2)}
           </p>
         </div>
         {expanded ? <ChevronUp className="size-4 text-muted-foreground shrink-0" /> : <ChevronDown className="size-4 text-muted-foreground shrink-0" />}
@@ -153,12 +153,12 @@ export function POCard({ po, onConvert }: { po: StorePurchaseOrder; onConvert: (
                 <span className="col-span-5 font-semibold text-foreground truncate">{li.itemName}{li.itemCode ? ` (${li.itemCode})` : ''}</span>
                 <span className="col-span-3 text-right text-muted-foreground">{num(li.quantity)} {li.unit}</span>
                 <span className="col-span-2 text-right text-muted-foreground">₹{li.pricePerUnit}</span>
-                <span className="col-span-2 text-right font-bold text-foreground">₹{Math.round(li.totalPrice)}</span>
+                <span className="col-span-2 text-right font-bold text-foreground">₹{li.totalPrice.toFixed(2)}</span>
               </div>
             ))}
             <div className="flex justify-between px-3 py-2.5 bg-primary/5 border-t border-primary/20">
               <span className="text-xs font-body font-bold">Grand Total</span>
-              <span className="text-sm font-display font-bold text-primary">₹{Math.round(po.grandTotal)}</span>
+              <span className="text-sm font-display font-bold text-primary">₹{po.grandTotal.toFixed(2)}</span>
             </div>
           </div>
 
@@ -385,16 +385,6 @@ function CreatePOModal({ onClose, onCreated }: { onClose: () => void; onCreated:
       const key = normalizeItemName(itemName);
       if (!itemName) errors.push('Select or enter an item name.');
       if (!Number.isFinite(quantity) || quantity <= 0) errors.push('Quantity must be greater than zero.');
-      // AUDIT FIX (2026-09-03): a "pcs"/"nos" quantity must never be
-      // fractional — this input previously allowed any decimal (step="any"),
-      // matching the "pcs decimal ledger drift" bug class fixed elsewhere in
-      // this codebase via sanitizeQtyForUnit / the same check already present
-      // in InvoiceTab.tsx's GRN validation. The PO doesn't touch real stock
-      // itself, but the value flows straight into the GRN draft on convert,
-      // and a PO that reads "3.5 pcs of bread" is nonsensical either way.
-      if ((line.unit === 'pcs' || line.unit === 'nos') && Number.isFinite(quantity) && !Number.isInteger(quantity)) {
-        errors.push('Quantity must be a whole number for a pcs/nos item.');
-      }
       if (!Number.isFinite(pricePerUnit) || pricePerUnit < 0) errors.push('Rate cannot be negative.');
       if (itemName && seen.has(key)) errors.push('This item is already present in another row.');
       if (itemName) seen.add(key);
@@ -493,7 +483,7 @@ function CreatePOModal({ onClose, onCreated }: { onClose: () => void; onCreated:
                     />
                     <input
                       id={`po-qty-${line.rowId}`}
-                      type="number" min="0" step="any" inputMode="decimal"
+                      type="number" min="0" step="0.01" inputMode="decimal"
                       value={line.quantity}
                       onChange={e => updateLine(line.rowId, { quantity: e.target.value })}
                       placeholder="Qty"
@@ -505,7 +495,7 @@ function CreatePOModal({ onClose, onCreated }: { onClose: () => void; onCreated:
                     <div className="relative">
                       <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-body text-muted-foreground">₹</span>
                       <input
-                        type="number" min="0" step="any" inputMode="decimal"
+                        type="number" min="0" step="0.01" inputMode="decimal"
                         value={line.pricePerUnit}
                         onChange={e => updateLine(line.rowId, { pricePerUnit: e.target.value })}
                         placeholder="Rate"
@@ -513,7 +503,7 @@ function CreatePOModal({ onClose, onCreated }: { onClose: () => void; onCreated:
                       />
                     </div>
                     <div className="flex h-10 items-center justify-end rounded-xl bg-primary/5 px-2.5">
-                      <span className="text-sm font-body font-bold tabular-nums text-primary">₹{Math.round(poLineTotal(line))}</span>
+                      <span className="text-sm font-body font-bold tabular-nums text-primary">₹{poLineTotal(line).toFixed(2)}</span>
                     </div>
                     <button data-delete-confirmation="Are you sure you want to delete or remove this item? Choose Cancel to keep it." type="button" onClick={() => removeLine(line.rowId)} disabled={lines.length === 1} className="flex size-9 items-center justify-center rounded-xl text-red-500 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-25" aria-label={`Remove item ${index + 1}`}>
                       <Trash2 className="size-4" />
@@ -538,7 +528,7 @@ function CreatePOModal({ onClose, onCreated }: { onClose: () => void; onCreated:
             </div>
             <div className="flex justify-between px-4 py-3 bg-primary/5 border-t border-primary/20">
               <span className="text-xs font-body font-bold">Grand Total</span>
-              <span className="text-base font-display font-bold text-primary">₹{Math.round(lines.reduce((sum, l) => sum + poLineTotal(l), 0))}</span>
+              <span className="text-base font-display font-bold text-primary">₹{lines.reduce((sum, l) => sum + poLineTotal(l), 0).toFixed(2)}</span>
             </div>
           </section>
 

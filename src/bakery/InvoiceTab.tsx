@@ -684,7 +684,7 @@ function InvoiceLineEditor({
           id={`inv-qty-${line.rowId}`}
           type="number"
           min="0"
-          step="any"
+          step="0.01"
           value={line.quantity}
           onChange={event => onUpdate({ quantity: event.target.value })}
           onKeyDown={event => {
@@ -725,7 +725,7 @@ function InvoiceLineEditor({
             id={`inv-rate-${line.rowId}`}
             type="number"
             min="0"
-            step="any"
+            step="0.01"
             value={line.pricePerUnit}
             onChange={event => onUpdate({ pricePerUnit: event.target.value })}
             onKeyDown={event => {
@@ -747,7 +747,7 @@ function InvoiceLineEditor({
 
       <div className="mt-2 flex h-10 items-center justify-between rounded-xl bg-primary/5 px-3 md:mt-0 md:justify-end">
         <span className="text-[9px] font-body font-bold uppercase text-muted-foreground md:hidden">Amount</span>
-        <span className="text-sm font-body font-bold tabular-nums text-primary">₹{Math.round(total)}</span>
+        <span className="text-sm font-body font-bold tabular-nums text-primary">₹{total.toFixed(2)}</span>
       </div>
 
       <div className="mt-2 flex justify-end md:mt-1">
@@ -778,7 +778,7 @@ function InvoiceLineEditor({
         <div>
           <label className="mb-1 block text-[9px] font-body font-bold uppercase text-muted-foreground">Acc. Qty</label>
           <input
-            type="number" min="0" step="any"
+            type="number" min="0" step="0.01"
             value={line.acceptedQty}
             onChange={event => onUpdate({ acceptedQty: event.target.value })}
             placeholder={line.quantity || '0'}
@@ -789,7 +789,7 @@ function InvoiceLineEditor({
         <div>
           <label className="mb-1 block text-[9px] font-body font-bold uppercase text-muted-foreground">Rej. Qty</label>
           <input
-            type="number" min="0" step="any"
+            type="number" min="0" step="0.01"
             value={line.rejectedQty}
             onChange={event => onUpdate({ rejectedQty: event.target.value })}
             placeholder="0"
@@ -982,18 +982,6 @@ export function CreateInvoiceModal({
       if (Number.isFinite(quantity) && Number.isFinite(acceptedQty) && Number.isFinite(rejectedQty) && acceptedQty + rejectedQty > quantity + 0.001) {
         errors.push('Accepted + Rejected quantity cannot exceed the received quantity.');
       }
-      // AUDIT FIX (2026-09-02): Quantity/Accepted/Rejected inputs use
-      // step="any" with no unit-aware rounding — a pcs/nos item could be
-      // saved with a fractional quantity, which create_store_invoice_secure/
-      // update_store_invoice_secure then apply directly to real inventory
-      // as a fractional delta (the same "pcs decimal ledger drift" bug
-      // class fixed via sanitizeQtyForUnit elsewhere in this codebase).
-      if ((line.unit === 'pcs' || line.unit === 'nos')) {
-        if (Number.isFinite(quantity) && !Number.isInteger(quantity)) errors.push('Quantity must be a whole number for a pcs/nos item.');
-        if (Number.isFinite(acceptedQty) && !Number.isInteger(acceptedQty)) errors.push('Accepted quantity must be a whole number for a pcs/nos item.');
-        if (Number.isFinite(rejectedQty) && !Number.isInteger(rejectedQty)) errors.push('Rejected quantity must be a whole number for a pcs/nos item.');
-      }
-
       if (errors.length > 0) nextLineErrors[line.rowId] = errors;
       normalizedLines.push({
         itemName,

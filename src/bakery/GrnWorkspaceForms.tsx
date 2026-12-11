@@ -68,11 +68,11 @@ export function PurchaseOrderForm({ data, order, suggestion, busy, save, close }
             selected={line.stock_id} change={stock_id => update({ stock_id, quantity: '',
               unit: data.materials.find(material => material.id === stock_id)?.unit ?? '', price: String(data.catalogue.find(entry =>
               entry.supplier_id === supplier && entry.stock_id === stock_id)?.price ?? '') })} /></Field>
-          <Field label={item ? 'Qty (' + item.unit + ')' : 'Quantity'}><Input type="number" min="0.000001" step="any" required value={line.quantity}
+          <Field label={item ? 'Qty (' + item.unit + ')' : 'Quantity'}><Input type="number" min="0.01" step="0.01" inputMode="decimal" required value={line.quantity}
             onChange={event => update({ quantity: event.target.value })} /></Field>
           <Field label="PO unit"><Input required maxLength={12} value={line.unit} aria-invalid={!!errors[index]}
             onChange={event => update({ unit: event.target.value })} /></Field>
-          <Field label="Unit price (₹)"><Input type="number" min="0" step="any" required value={line.price}
+          <Field label="Unit price (₹)"><Input type="number" min="0" step="0.01" inputMode="decimal" required value={line.price}
             onChange={event => update({ price: event.target.value })} /></Field>
           <Button type="button" variant="outline" aria-label={'Remove PO item ' + (index + 1)} disabled={lines.length === 1}
             onClick={() => setLines(current => current.filter(row => row.key !== line.key))}><Trash2 className="size-4" /></Button>
@@ -146,11 +146,11 @@ export function ReceiptForm({ data, order, busy, save, close }: {
           <div><p className="font-medium">{row.name}</p>
             <p className="text-sm text-muted-foreground">Ordered {row.quantity} {row.unit} · Remaining {remaining} {row.unit}</p>
           </div>
-          <Field label="Received quantity"><Input type="number" min="0" max={remaining} step="any" disabled={remaining <= 0}
+          <Field label="Received quantity"><Input type="number" min="0" max={remaining} step="0.01" inputMode="decimal" disabled={remaining <= 0}
             value={row.received} onChange={event => update({ received: event.target.value })} /></Field>
           <Field label="GRN unit"><Input value={row.receivingUnit} maxLength={12} disabled={remaining <= 0} aria-invalid={!!mismatch}
             required={Number(row.received) > 0} onChange={event => update({ receivingUnit: event.target.value })} /></Field>
-          <Field label="GRN unit price (₹)"><Input type="number" min="0" step="any" disabled={remaining <= 0}
+          <Field label="GRN unit price (₹)"><Input type="number" min="0" step="0.01" inputMode="decimal" disabled={remaining <= 0}
             required={Number(row.received) > 0} value={row.rate} onChange={event => update({ rate: event.target.value })} /></Field>
           {mismatch && <p role="alert" className="text-sm text-destructive sm:col-span-full">{mismatch}</p>}
         </div>;
