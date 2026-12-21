@@ -1,3 +1,5 @@
+import TimeEntry from '@/components/admin/TimeEntry';
+import {savePayrollTimes} from '@/lib/payrollPersistence';
 import type { ChangeEvent } from 'react';
 import { downloadAttendanceTemplate, readAttendanceTemplate, sameAttendanceDay } from '@/lib/attendanceWorkbook';
 import {payrollPf} from '@/lib/payrollPf';
@@ -221,13 +223,13 @@ async function fetchEmployees(): Promise<Employee[]> {
 async function fetchAttendance(year: number, month: number): Promise<MonthAttendance> {
   const { data, error } = await fetchAllRows<Record<string, unknown>>(
     'attendance',
-    (q) => q.select('employee_id, day, present, half, woff, absent, bf, lunch, dinner, in_time, out_time').eq('year', year).eq('month', month).order('employee_id', { ascending: true }).order('day', { ascending: true }),
+    (q) => q.select('*').eq('year', year).eq('month', month).order('employee_id', { ascending: true }).order('day', { ascending: true }),
   );
   if (error) throw new Error(error);
   const result: MonthAttendance = {};
   for (const row of (data || [])) {
     const k = ak(row.employee_id as string, row.day as number);
-    result[k] = { present: row.present as boolean, half: (row.half ?? false) as boolean, woff: row.woff as boolean, absent: (row.absent ?? false) as boolean, bf: row.bf as boolean, lunch: row.lunch as boolean, dinner: row.dinner as boolean, in_time: row.in_time as string | null, out_time: row.out_time as string | null };
+    result[k] = { present: row.present as boolean, half: (row.half ?? false) as boolean, woff: row.woff as boolean, absent: (row.absent ?? false) as boolean, bf: row.bf as boolean, lunch: row.lunch as boolean, dinner: row.dinner as boolean, extra_shifts: Array.isArray(row.extra_shifts) ? row.extra_shifts : [], in_time: row.in_time as string | null, out_time: row.out_time as string | null };
   }
   return result;
 }
@@ -1869,7 +1871,7 @@ function AttendanceSalaryContent() {
   const loadRequest=useRef(0);
   const [decisions, setDecisions] = useState<DeductionDecisions>({});
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'attendance' | 'salary' | 'employees' | 'analytics' | 'advance' | 'teams' | 'exits'>('attendance');
+  const [tab, setTab] = useState<'times' | 'attendance' | 'salary' | 'employees' | 'analytics' | 'advance' | 'teams' | 'exits'>('attendance');
   const [branch, setBranch]   = useState<'All' | Branch>('All');
   const [dept, setDept]       = useState<string>('All');
   // FEATURE (2026-08-20): contractor team filter — "BITTU TEAM, BALA TEAM,
@@ -2002,7 +2004,7 @@ function AttendanceSalaryContent() {
   const attRef = useRef(att);
   attRef.current = att;
 
-  const updateAtt = useCallback(async (empId:string,day:number,val:DayAttendance) => {
+  const updateAtt = useCallback(async (empId:string,day:number,val:DayAttendance,timesOnly=false) => {
     const employee=employees.find(e=>e.id===empId);
     const date=`${activeMonth.year}-${String(activeMonth.month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
     if(employee?.isActive===false&&(!employee.leftOn||date>=employee.leftOn)){setSaveError('This employee has left. Attendance cannot be marked from the leaving date.');return false;}
@@ -2015,6 +2017,8 @@ function AttendanceSalaryContent() {
     const mealsOnly=previous.present===val.present&&previous.half===val.half&&previous.woff===val.woff&&previous.absent===val.absent;
     try {
       const { present, half, woff, absent, bf, lunch, dinner } = val;
+      if(timesOnly) await savePayrollTimes(empId,activeMonth.year,activeMonth.month,day,val);
+      else
       await savePayrollDay(empId, activeMonth.year, activeMonth.month, day, { present, half, woff, absent, bf, lunch, dinner }, mealsOnly);
       return true;
     }
@@ -2335,6 +2339,7 @@ function AttendanceSalaryContent() {
       <div className="flex gap-1.5 px-4 mb-3 overflow-x-auto">
         {([
           { k: 'attendance', l: '📅 Attendance' },
+        { k:'times', l:'IN / OUT times' },
           { k: 'salary', l: '💰 Salary' },
           { k: 'employees', l: '👥 Employees' },
           { k: 'analytics', l: '📊 Analytics' },
@@ -2349,7 +2354,7 @@ function AttendanceSalaryContent() {
       </div>
 
       {/* Department filter — shown on attendance + advance tabs alongside existing filters */}
-      {(tab === 'attendance' || tab === 'advance' || tab === 'salary' || tab === 'employees') && (
+      {(tab === 'attendance' || tab === 'times' || tab === 'advance' || tab === 'salary' || tab === 'employees') && (
         <div className="px-4 mb-2 flex items-center gap-2 overflow-x-auto">
           <span className="text-[10px] font-body font-semibold text-muted-foreground uppercase shrink-0">Dept:</span>
           {DEPT_OPTIONS.map(d => (
@@ -2374,7 +2379,7 @@ function AttendanceSalaryContent() {
           actual team to filter by (more than just 'All' + 'Direct'), so it
           doesn't clutter the screen for a branch with no contractor-paid
           staff. */}
-      {(tab === 'attendance' || tab === 'advance' || tab === 'salary' || tab === 'employees') && CONTRACTOR_OPTIONS.length > 2 && (
+      {(tab === 'attendance' || tab === 'times' || tab === 'advance' || tab === 'salary' || tab === 'employees') && CONTRACTOR_OPTIONS.length > 2 && (
         <div className="px-4 mb-2 flex items-center gap-2 overflow-x-auto">
           <span className="text-[10px] font-body font-semibold text-muted-foreground uppercase shrink-0">Team:</span>
           {CONTRACTOR_OPTIONS.map(c => (
@@ -2434,6 +2439,9 @@ function AttendanceSalaryContent() {
       )}
 
       {/* ── ATTENDANCE ─────────────────────────────── */}
+      {tab==='times' && <TimeEntry key={templatePeriod} period={templatePeriod} days={activeMonth.daysInMonth} employees={filtered}
+        getDay={(id,d)=>att[ak(id,d)]??defaultDay()}
+        save={(id,d,times)=>updateAtt(id,d,{...(attRef.current[ak(id,d)]??defaultDay()),...times},true)} />}
       {tab === 'attendance' && (
         <div className="mx-4 bg-card border border-border rounded-2xl overflow-hidden">
           <div className="px-4 py-3 border-b border-border">

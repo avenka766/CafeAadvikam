@@ -1216,14 +1216,10 @@ export default function HosurDashboard({ hideNav = false, active = true }: { hid
         supabase.from('admin_notifications').select('id, type, title, body, ref_id, ref_label, is_read, created_at').eq('recipient_role', 'branch_hosur').or('type.ilike.%hosur%,title.ilike.%hosur%,body.ilike.%hosur%,ref_label.ilike.%hosur%').order('created_at', { ascending: false }).limit(100),
       ]);
 
-      // orderItemsRes/billItemsRes now come from fetchAllRows, whose `error`
-      // is a plain string rather than a PostgrestError — normalize both
-      // shapes before reading a message off whichever one fired.
       const firstError = [shopsRes, pricesRes, ordersRes, orderItemsRes, billsRes, billItemsRes, creditsRes, paymentsRes, logsRes, remindersRes, disputesRes]
         .find((res) => res.error)?.error;
       if (firstError) {
-        const firstErrorMessage = typeof firstError === 'string' ? firstError : firstError.message;
-        setError(`Hosur tables are not ready yet: ${firstErrorMessage}. Apply the included Supabase migration first.`);
+        setError(`Hosur tables are not ready yet: ${firstError}. Apply the included Supabase migration first.`);
       }
 
       setShopMasterLoaded(!shopsRes.error && !pricesRes.error);

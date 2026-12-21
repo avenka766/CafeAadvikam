@@ -1,3 +1,4 @@
+import { separateCancellations,billKey,type Cancellation } from '@/lib/billCancellations';
 import { branchNetSales } from '@/lib/branchNetSales';
 import { branchSalesBillReference, reconcileBranchSalesExport, sumSalesMoney } from '@/lib/branchSalesExport';
 import {isGstCheckedBill} from '@/lib/gstBillFilter';
@@ -435,7 +436,8 @@ function AdminDashboard() {
   // drill-down, not just aggregate totals.
   const [realBills, setRealBills] = useState<Array<{
     id: string; billNo: string; branch: Branch; total: number; subtotal: number;
-    discount: number; createdAt: string; status: 'original' | 'returned' | 'duplicate_printed';
+    billType?:string;
+    discount: number; createdAt: string; status: 'cancelled' | 'original' | 'returned' | 'duplicate_printed';
     salesperson: string; biller: string; invoiceNo?: string; dataCheckOk?: boolean; isGstInvoice?: boolean;
     tax?: ReturnType<typeof invoiceTax>; itemSubtotal?:number;
     invoiceTaxes?:Record<string,ReturnType<typeof invoiceTax>>;
@@ -445,9 +447,11 @@ function AdminDashboard() {
     billId: string; branch: Branch; itemName: string; quantity: number; unit: string;
     unitPrice: number; lineTotal: number;
   }>>([]);
-  const [realPayments, setRealPayments] = useState<Array<{ billId: string; mode: string; amount: number }>>([]);
+  const [realPayments, setRealPayments] = useState<Array<{ billId: string; purpose?: string; mode: string; amount: number }>>([]);
   const [realSalesLoading, setRealSalesLoading] = useState(false);
   const [realSalesError, setRealSalesError] = useState('');
+  const [activeAdvanceTotals,setActiveAdvanceTotals]=useState<Record<string,number>>({});
+  const [cancelledBills,setCancelledBills]=useState<Cancellation[]>([]);
   const [reportReturns, setReportReturns] = useState<Array<{ branch: string; amount: number; returnNo: string; originalBillNo: string; createdAt: string; reason: string; paymentMode: string; items: unknown }>>([]);
   // FEATURE: "Hosur Sales" tab — orders Planner has already dispatched to a
   // shop but that never got billed (bill_id still null). Found while
@@ -518,7 +522,7 @@ function AdminDashboard() {
     try {
       setRealSalesLoading(true);
       setRealSalesError('');
-      if(!onlySource){setRealBills([]); setRealBillItems([]); setRealPayments([]); setReportReturns([]);}
+      if(!onlySource){setRealBills([]); setRealBillItems([]); setRealPayments([]); setReportReturns([]);setCancelledBills([]);setActiveAdvanceTotals({});}
       const fromTs = `${fromDate}T00:00:00+05:30`;
       const toTs = `${toDate}T23:59:59.999+05:30`;
       const fromMs = new Date(fromTs).getTime();
@@ -674,11 +678,42 @@ function AdminDashboard() {
         setRealSalesLoading(false); return;
       }
       const refundResult = await fetchAllRows<Record<string, unknown>>(() => supabase.from('branch_return_records')
-        .select('id, branch, amount, created_at, return_no, bill_no, reason, payment_mode, items').in('branch', ['SNB', 'VRSNB'])
+        .select('id, branch, amount, refund_amount, created_at, return_no, bill_no, reason, payment_mode, items').in('branch', ['SNB', 'VRSNB'])
         .gte('created_at', fromTs).lt('created_at', untilTs).abortSignal(controller.signal));
       if (realSalesRequestRef.current !== requestId) return;
       if (refundResult.error) { setRealSalesError(refundResult.error.message); setRealSalesLoading(false); return; }
-      setReportReturns(refundResult.data.map(r => ({ branch: String(r.branch), amount: Number(r.amount || 0), returnNo: String(r.return_no), originalBillNo: String(r.bill_no), createdAt: String(r.created_at), reason: String(r.reason || ''), paymentMode: String(r.payment_mode || ''), items: r.items })));
+      // A credit can be cancelled after the original report period.
+      const creditNumbers = (headersRes.data as Record<string,any>[]).filter(h=>h.bill_type==='credit'||h.bill_type==='advance_final').map(h=>String(h.bill_no));
+      const receipts=new Map(refundResult.data.map(r=>[r.id,r]));
+      for(let start=0;start<creditNumbers.length;start+=150){
+        const linked=await fetchAllRows<Record<string,unknown>>(()=>supabase.from('branch_return_records')
+          .select('id,branch,amount,refund_amount,created_at,return_no,bill_no,reason,payment_mode,items')
+          .in('branch',['SNB','VRSNB']).in('bill_no',creditNumbers.slice(start,start+150))
+          .ilike('return_no','%-CREDIT-CANCEL-%').abortSignal(controller.signal));
+        if(realSalesRequestRef.current!==requestId)return;
+        if(linked.error){setRealSalesError(linked.error.message);setRealSalesLoading(false);return;}
+        linked.data.forEach(r=>receipts.set(r.id,r));
+      }
+      const orders=await fetchAllRows<Record<string,unknown>>(()=>supabase.from('branch_operation_records')
+        .select('id,branch,record_no,payload,amount,updated_at').in('branch',['SNB','VRSNB']).eq('record_type','advance_order')
+        .ilike('status','cancelled').or('and(updated_at.gte.'+fromTs+',updated_at.lt.'+untilTs+'),and(created_at.gte.'+fromTs+',created_at.lt.'+untilTs+')').abortSignal(controller.signal));
+      if(realSalesRequestRef.current!==requestId)return;
+      if(orders.error){setRealSalesError(orders.error.message);setRealSalesLoading(false);return;}
+      const separated=separateCancellations(headersRes.data as Record<string,unknown>[],[...receipts.values()],orders.data);
+      const datedAdvances=await fetchAllRows<Record<string,unknown>>(()=>supabase.from('branch_sale_payments')
+        .select('id,branch,bill_no,amount,created_at').in('branch',['SNB','VRSNB']).eq('payment_purpose','advance_paid')
+        .gte('created_at',fromTs).lt('created_at',untilTs).abortSignal(controller.signal));
+      if(realSalesRequestRef.current!==requestId)return;
+      if(datedAdvances.error){setRealSalesError(datedAdvances.error.message);setRealSalesLoading(false);return;}
+      const advanceTotals:Record<string,number>={};
+      for(const p of datedAdvances.data){
+        if(separated.entries.has(billKey(p.branch,p.bill_no)))continue;
+        const branch=String(p.branch);
+        advanceTotals[branch]=(advanceTotals[branch]||0)+Number(p.amount);
+      }
+      setActiveAdvanceTotals(advanceTotals);
+      setCancelledBills([...separated.entries.values()]);
+      setReportReturns(separated.returns.map(r => ({ branch: String(r.branch), amount: Number(r.amount || 0), returnNo: String(r.return_no), originalBillNo: String(r.bill_no), createdAt: String(r.created_at), reason: String(r.reason || ''), paymentMode: String(r.payment_mode || ''), items: r.items })));
 
       // BUG FIX (audit 2026-09-02): hosur_bill_items has no branch/date column of its own,
       // so this used to fetch the ENTIRE table (up to fetchAllRows' 50,000-row cap) on
@@ -802,9 +837,10 @@ function AdminDashboard() {
 
       setRealBills([
         ...headers.filter(h => h.bill_type !== 'return').map((h) => ({
+          billType: String(h.bill_type||''),
           id: String(h.id), billNo: String(h.bill_no ?? ''), branch: h.branch as Branch,
           total: Number(h.total || 0), subtotal: Number(h.subtotal || 0), discount: Number(h.discount || 0),
-          createdAt: String(h.created_at), status: (h.status as 'original' | 'returned' | 'duplicate_printed') || 'original',
+          createdAt: String(h.created_at), status: separated.entries.has(billKey(h.branch,h.bill_no)) ? 'cancelled' as const : (h.status as 'original' | 'returned' | 'duplicate_printed') || 'original',
           salesperson: String(h.salesperson ?? ''), biller: String(h.biller ?? ''),
         })),
         // GUARDRAIL (2026-09-30): "make sure this issue won't occur in
@@ -894,7 +930,7 @@ function AdminDashboard() {
       const payments: Array<Record<string, unknown>> = [];
       for (let offset = 0; offset < selectedBillIds.length; offset += 200) {
         const result = await fetchAllRows<Record<string, unknown>>(() => supabase.from('branch_sale_payments')
-          .select('id, bill_id, payment_mode, amount, created_at')
+          .select('id, bill_id, payment_purpose, payment_mode, amount, created_at')
           .in('bill_id', selectedBillIds.slice(offset, offset + 200))
           .in('payment_purpose', ['bill_collection', 'credit_upfront', 'advance_balance', 'credit_settlement'])
           .abortSignal(controller.signal));
@@ -944,7 +980,7 @@ function AdminDashboard() {
       if (realSalesRequestRef.current !== requestId) return;
       setRealPayments([
         ...payments.filter(p => p.payment_purpose !== 'refund').map(p => ({
-          billId: String(p.bill_id), mode: String(p.payment_mode ?? '').toLowerCase(), amount: Number(p.amount || 0),
+          purpose:String(p.payment_purpose), billId: String(p.bill_id), mode: String(p.payment_mode ?? '').toLowerCase(), amount: Number(p.amount || 0),
         })),
         // The matched deposit is attributed to the FINAL bill's id (from the
         // header it was matched via), not left under its own null bill_id —
@@ -1054,12 +1090,13 @@ function AdminDashboard() {
     return result.sort((a, b) => new Date(b.soldAt).getTime() - new Date(a.soldAt).getTime());
   }, [sales, fromDate, toDate]);
 
+  const cancelledNumbers=useMemo(()=>new Set(cancelledBills.map(c=>billKey(c.branch,c.bill))),[cancelledBills]);
   const opsBillsInRange = useMemo(() => bills.filter(b => inRange(b.createdAt, fromDate, toDate)), [bills, fromDate, toDate]);
   const branchRevenueFromSales = useMemo(() => branchTransactions.reduce((sum, t) => sum + t.revenue, 0), [branchTransactions]);
-  const opsBillRevenue = useMemo(() => opsBillsInRange.reduce((sum, b) => sum + Number(b.total || 0), 0), [opsBillsInRange]);
+  const opsBillRevenue = useMemo(() => opsBillsInRange.filter(b=>!cancelledNumbers.has(billKey(b.branch,b.billNo))).reduce((sum, b) => sum + Number(b.total || 0), 0), [opsBillsInRange,cancelledNumbers]);
   const billedNumbers = new Set(opsBillsInRange.map((bill) => bill.billNo));
   const legacyOnlyRevenue = branchTransactions
-    .filter((transaction) => !transaction.billNo || !billedNumbers.has(transaction.billNo))
+    .filter((transaction) => !transaction.billNo || (!billedNumbers.has(transaction.billNo)&&!cancelledNumbers.has(billKey(transaction.branch,transaction.billNo))))
     .reduce((sum, transaction) => sum + transaction.revenue, 0);
   const branchSalesTotal = opsBillRevenue + legacyOnlyRevenue;
   const businessTotalSales = cafeSalesTotal + branchSalesTotal;
@@ -1074,9 +1111,9 @@ function AdminDashboard() {
       if (branch === 'Cafe') return { branch, label: 'Cafe', sales: cafeSalesTotal, orders: cafeServedOrders.length, returns: 0 };
       const bills = realBillsInRange.filter(b => b.branch === branch);
       const revenue = bills.reduce((sum, bill) => sum + bill.total, 0);
-      return { branch, label: branch, sales: revenue, orders: bills.length, returns: returns.filter(r => r.branch === branch && inRange(r.createdAt, fromDate, toDate)).reduce((sum, r) => sum + Number(r.total || 0), 0) };
+      return { branch, label: branch, sales: revenue, orders: bills.length, returns: branch==='SNB'||branch==='VRSNB'?reportReturns.filter(r=>r.branch===branch&&!r.returnNo.includes('-ADV-REF-')).reduce((s,r)=>s+r.amount,0):returns.filter(r => r.branch === branch && inRange(r.createdAt, fromDate, toDate)).reduce((sum, r) => sum + Number(r.total || 0), 0) };
     });
-  }, [cafeSalesTotal, cafeServedOrders.length, realBillsInRange, returns, fromDate, toDate]);
+  }, [cafeSalesTotal, cafeServedOrders.length, realBillsInRange, returns, reportReturns, fromDate, toDate]);
 
   // CHANGE 5: filtered branch sales for overview
   const filteredBranchSalesByBranch = useMemo(() => branchFilter === 'all' ? branchSalesByBranch : branchSalesByBranch.filter(b => b.branch === branchFilter), [branchSalesByBranch, branchFilter]);
@@ -1099,12 +1136,20 @@ function AdminDashboard() {
       const ledgerRows = adminLedger.closureRows.filter((row) => row.branch === branch);
       const refunds = reportReturns.filter(r => r.branch === branch && !r.returnNo.includes('-ADV-REF-')).reduce((sum, r) => sum + r.amount, 0);
       const reconciled = branchReportTotals(realBills.filter(b => b.branch === branch), refunds);
-      const advanceCollected = ledgerRows.reduce((sum, row) => sum + adminLedger.toNumber(row.advance_collected), 0);
+      const advanceCollected = branch==="SNB"||branch==="VRSNB" ? (activeAdvanceTotals[branch]||0) : ledgerRows.reduce((sum, row) => sum + adminLedger.toNumber(row.advance_collected), 0);
       const advanceBalanceCollected = ledgerRows.reduce((sum, row) => sum + adminLedger.toNumber(row.advance_balance_collected), 0);
       const cash = ledgerRows.reduce((sum, row) => sum + adminLedger.toNumber(row.cash_total), 0);
       const upi = ledgerRows.reduce((sum, row) => sum + adminLedger.toNumber(row.upi_total), 0);
       const card = ledgerRows.reduce((sum, row) => sum + adminLedger.toNumber(row.card_total), 0);
-      const credit = ledgerRows.reduce((sum, row) => sum + adminLedger.toNumber(row.credit_billed), 0);
+      const initialPayments=new Map<string,number>();
+      for(const p of realPayments){
+        if(p.purpose==='credit_settlement')continue;
+        initialPayments.set(p.billId,(initialPayments.get(p.billId)||0)+p.amount);
+      }
+      const credit = branch==='SNB'||branch==='VRSNB'
+        ? sumSalesMoney(realBillsInRange.filter(b=>b.branch===branch && (b.billType==='credit'||b.billType==='advance_final'))
+            .map(b=>Math.max(0,b.total-(initialPayments.get(b.id)||0))))
+        : ledgerRows.reduce((sum, row) => sum + adminLedger.toNumber(row.credit_billed), 0);
       // BUG FIX: was summing branch_daily_closures.expenses (only populated
       // when a cashier has actually submitted a closure for that day) and
       // the flaky `purchases` store field (same truncation as expenseTotal/
@@ -1115,7 +1160,7 @@ function AdminDashboard() {
       const purchasesForBranch = realPurchases.filter((p) => p.branch === branch).reduce((sum, p) => sum + p.total, 0);
       return { branch, ...reconciled, advanceCollected, advanceBalanceCollected, cash, upi, card, credit, expenses: expensesForBranch, purchases: purchasesForBranch };
     });
-  }, [realBills, reportReturns, adminLedger, cafeSalesTotal, cafeServedOrders.length, cafePaymentSplit, realExpenses, realPurchases, returns, fromDate, toDate]);
+  }, [realPayments,realBillsInRange,activeAdvanceTotals,realBills, reportReturns, adminLedger, cafeSalesTotal, cafeServedOrders.length, cafePaymentSplit, realExpenses, realPurchases, returns, fromDate, toDate]);
 
   const dailySalesTrend = useMemo(() => {
     const days: Record<string, { date: string; Cafe: number; SNB: number; VRSNB: number; Hosur: number; Total: number }> = {};
@@ -1931,8 +1976,9 @@ function AdminDashboard() {
   const unresolvedNumberRanges = billReferences.gaps.filter(isSelectedBranch);
   // Real bills for the "Branch Sales Transactions" drill-down below — see
   // realBillsInRange for why this replaced the old per-item branchTransactions list.
+  const cancellations=cancelledBills.filter(isSelectedBranch);
   const filteredRealBills = useMemo(() => {
-    const snbVrsnb = realBills.filter(b => b.branch === 'VRSNB' || b.branch === 'SNB');
+    const snbVrsnb = realBills.filter(b => !/cancel|void/i.test(b.status) && (b.branch === 'VRSNB' || b.branch === 'SNB'));
     const scoped = branchOnlyFilter === 'all' ? snbVrsnb : snbVrsnb.filter(b => b.branch === branchOnlyFilter);
     return [...scoped].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
   }, [realBills, branchOnlyFilter]);
@@ -2029,6 +2075,11 @@ function AdminDashboard() {
         'advanceCollected', 'advanceBalanceCollected', 'cash', 'upi', 'card', 'credit', 'expenses', 'purchases', 'orderCount',
       ] as const).map(key => [key, sumSalesMoney(branchFinancialDetailScoped.map(branch => branch[key]))]));
       await exportWorkbook(`Admin_BranchSales_${fromDate}_${toDate}`, [
+      ...['Cancelled Bills','Cancelled Advances','Cancelled Credit'].map((name,index)=>({
+        name,title:name+' — excluded from sales and returns',
+        columns:['Status','Branch','Kind','Bill','Date','Amount','Refund','Mode','Receipt','Reason'].map(header=>({header:header==='Amount'?'Recorded value':header,key:header.toLowerCase(),width:header==='Reason'?45:22})),
+        rows:cancellations.filter(c=>index===0 || c.kind===(index===1?'Advance':'Credit')).map(c=>({...c,date:fmtDateTime(c.date)})),
+      })),
     {
       name: 'Returns', title: 'Separate return receipts — deducted once from net sales',
       columns: [{ header: 'Branch', key: 'branch' }, { header: 'Return No', key: 'returnNo' }, { header: 'Original Bill No', key: 'originalBillNo' }, { header: 'Date', key: 'date' }, { header: 'Amount', key: 'amount' }, { header: 'Refund Mode', key: 'paymentMode' }, { header: 'Reason', key: 'reason' }, { header: 'Items', key: 'items', width: 60 }],
@@ -2117,6 +2168,9 @@ function AdminDashboard() {
           columns: [{ header: 'Branch', width: 25 }, { header: 'Net Sales', width: 28, align: 'right' }, { header: 'Advance', width: 25, align: 'right' }, { header: 'Cash', width: 25, align: 'right' }, { header: 'UPI', width: 25, align: 'right' }, { header: 'Card', width: 22, align: 'right' }, { header: 'Credit', width: 25, align: 'right' }, { header: 'Expenses', width: 25, align: 'right' }, { header: 'Purchases', width: 25, align: 'right' }, { header: 'Returns', width: 25, align: 'right' }, { header: 'Bills', width: 18, align: 'right' }],
           rows: branchFinancialDetailScoped.map(r => [BRANCH_LABELS[r.branch], pdfMoney(r.netSales), pdfMoney(r.advanceCollected), pdfMoney(r.cash), pdfMoney(r.upi), pdfMoney(r.card), pdfMoney(r.credit), pdfMoney(r.expenses), pdfMoney(r.purchases), pdfMoney(r.returns), String(r.orderCount)]),
         },
+        {heading:'Cancelled Bills — excluded from sales and returns',
+         columns:['Branch','Type','Bill','Recorded value','Refund','Date'].map(header=>({header,width:24})),
+         rows:cancellations.map(c=>[c.branch,c.kind,c.bill,pdfMoney(c.amount),c.refund===''?'—':pdfMoney(Number(c.refund)),fmtDateTime(c.date)])},
         {
           heading: 'Return Receipts',
           columns: [{ header: 'Branch', width: 20 }, { header: 'Return No', width: 28 }, { header: 'Original Bill', width: 28 }, { header: 'Amount', width: 25, align: 'right' }, { header: 'Date', width: 40 }],
@@ -2170,7 +2224,7 @@ function AdminDashboard() {
         <KpiCard label="Net Sales After Returns" value={formatCurrency(branchNetReport.netSales)} icon={<TrendingUp className="size-5" />} tone="amber" />
       </div>
 
-      <Panel title="Branch Financial Detail" subtitle="Bill and item totals show net sales after returns. Cash, UPI and card here are collections during the selected dates after refunds; bill rows include linked payments from all dates.">
+      <Panel title="Branch Financial Detail" subtitle="Bill and item totals show net sales after returns. Cash, UPI and card here are collections during the selected dates after refunds, including actual money movements on cancelled transactions. Bill rows include linked payments from all dates.">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1100px] text-sm">
             <thead>
@@ -2247,6 +2301,10 @@ function AdminDashboard() {
           </ChartWrap>
         </Panel>
       </div>
+      <Panel title={'Cancelled Bills ('+cancellations.length+')'} subtitle="Excluded from sales and returns. Includes cancellations of bills issued in this period and cancellation receipts recorded in this period.">
+        <div className="overflow-auto max-h-96"><table className="w-full text-left text-sm"><thead><tr>{['Status','Branch','Type','Bill / order','Recorded date','Recorded value','Refund','Reason'].map(h=><th className="p-2" key={h}>{h}</th>)}</tr></thead>
+        <tbody>{cancellations.map(c=><tr key={billKey(c.branch,c.bill)} className="border-t"><td className="p-2 font-bold text-red-700">Cancelled</td><td>{c.branch}</td><td>{c.kind}</td><td>{c.bill}</td><td>{fmtDateTime(c.date)}</td><td>{formatCurrency(c.amount)}</td><td>{c.refund===''?'—':formatCurrency(Number(c.refund))} {c.mode}</td><td>{c.reason}</td></tr>)}</tbody></table></div>
+      </Panel>
 
       <Panel title="Bill reference reconciliation" subtitle="These secondary register entries have a missing bill number or a different amount/date in the main ledger. They are not added to sales totals, to avoid counting the same sale twice. Final ledger amounts include packing and delivery charges. Review before treating a difference as missing sales. Known numbers used by older returns are excluded from unresolved gaps.">
         {earlierReserved.length > 0 && <p className="mb-3 text-sm">{earlierReserved.length} sales used bill numbers reserved before this period. Each sale is included once in Bill-wise Sales.</p>}

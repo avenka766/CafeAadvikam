@@ -17,3 +17,15 @@ it('paginates visible history while exporting every bill and its full item contr
 it('distinguishes loading live data from a genuinely empty date range',async()=>{
  await act(async()=>root.render(<HistoryTab fromDate="2026-10-16" toDate="2026-10-16" dbReports={report([],true)}/>));expect(host.textContent).toContain('Loading live history');expect(host.textContent).not.toContain('No history records');
 });
+
+it('exports one line per split and counts the item and sale just once',async()=>{
+ const bill={billNo:'SNB-42',createdAt:'2026-10-16T10:00:00Z',salesperson:'Fixture',biller:'Cashier',total:100,discount:0,paymentMode:'split',split:{cash:40,upi:60},items:[{itemName:'Bun',unit:'pcs',quantity:1,lineTotal:100,price:100}]};
+ const cashierPayments=['cash','card'].map((payment_mode,index)=>({bill_no:'SNB-ADV-2',created_at:bill.createdAt,payment_mode,payment_purpose:'advance_paid',amount:10+index}));
+ await act(async()=>root.render(<HistoryTab fromDate="2026-10-16" toDate="2026-10-16" dbReports={{...report([bill]),cashierPayments}}/>));
+ expect(host.querySelector('table tbody')?.querySelectorAll('tr')).toHaveLength(4);
+ await act(async()=>{[...host.querySelectorAll('button')].find(b=>b.textContent?.includes('Export Excel'))!.click();});
+ const sheet=(name:string)=>m.download.mock.calls[0][1].find((s:any)=>s.name===name).rows;
+ expect(sheet('Branch History').map((r:any)=>r.AmountByMode)).toEqual([40,60,10,11]);
+ expect(sheet('Sales Summary')[0].NetSales).toBe(100);
+ expect(sheet('Bill Items')).toHaveLength(1);
+});

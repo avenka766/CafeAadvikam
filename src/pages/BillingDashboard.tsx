@@ -1814,7 +1814,7 @@ function NewBillPanel() {
   const [showSuccess, setShowSuccess] = useState(false);
   const [showBillModal, setShowBillModal] = useState(false);
   const [gstEnabled, setGstEnabled] = useState(true);
-  const [lastBill, setLastBill] = useState<Pick<Order, 'total' | 'gstAmount' | 'gstEnabled'> | null>(null);
+  const [lastBill, setLastBill] = useState<Pick<Order, 'total' | 'cgstAmount' | 'sgstAmount' | 'gstEnabled'> | null>(null);
   useEffect(() => { setGstEnabled(true); }, [orderType, tableNumber, activeTakeawayId]);
   const [billMethod, setBillMethod] = useState<BillPaymentMethod>('cash');
   const [splitPayment, setSplitPayment] = useState<SplitPaymentInputs>({ cash: '', upi: '', card: '' });

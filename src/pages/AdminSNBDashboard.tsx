@@ -1,4 +1,5 @@
-import {buildCashierSalesRows} from '@/lib/cashierSalesReport';
+import {partyKey} from '@/lib/creditParty';
+import {buildCashierSalesRows,billLabel,paymentHistory} from '@/lib/cashierSalesReport';
 import { ReportSourceFailures } from '@/components/ReportSourceFailures';
 import { AdminReportDateRange, AdminSummaryCard } from '@/components/admin/AdminReportControls';
 import { allocateReportItems } from "@/lib/reportItemAllocation";
@@ -28,7 +29,7 @@ import DailySalesTab from "@/components/admin/DailySalesTab";
 import { EditCreditPaymentModeModal } from "@/components/admin/AdminCreditTab";
 import BranchUpiClosureReport from "@/components/admin/BranchUpiClosureReport";
 import SnbCreditBillActions from "@/components/admin/SnbCreditBillActions";
-import SnbCreditPaymentBatch, { snbCreditPartyKey as partyKey } from "@/components/admin/SnbCreditPaymentBatch";
+import SnbCreditPaymentBatch from "@/components/admin/SnbCreditPaymentBatch";
 import {
   money,
   useBranchOpsStore,
@@ -3360,6 +3361,7 @@ function QuotationsTab({ userName }: { userName: string }) {
   );
 }
 
+
 function CreditTab({ userName, fromDate, toDate }: { userName: string; fromDate: string; toDate: string }) {
   const { creditSales, creditPayments, applyCreditDiscount, fetchCreditSales, fetchCreditPayments } = useBranchStore();
   const bills = useBranchOpsStore((state) => state.bills);
@@ -3373,11 +3375,11 @@ function CreditTab({ userName, fromDate, toDate }: { userName: string; fromDate:
     const status = credit.cancelledAt ? 'cancelled' : credit.creditAmount > 0 ? 'pending' : credit.status;
     return (!party || partyKey(credit) === party)
       && (creditStatus === 'all' || creditStatus === status)
-      && [credit.customerName, credit.customerPhone, credit.billNo].some(value =>
+      && [credit.customerName, credit.billNo].some(value =>
         (value ?? '').toLowerCase().includes(creditSearch.trim().toLowerCase()));
   };
   const parties = new Map(credits.map(credit => [partyKey(credit),
-    [credit.customerName, credit.customerPhone].filter(Boolean).join(' · ')]));
+    credit.customerName?.trim() || 'Unnamed · '+credit.billNo]));
   const creditsById = new Map(credits.map(credit => [credit.id, credit]));
   const creditSettledDate = (credit: (typeof credits)[number] | undefined) =>
     credit?.status === 'settled' ? credit.settledAt : null;
@@ -3611,7 +3613,7 @@ function CreditTab({ userName, fromDate, toDate }: { userName: string; fromDate:
       <SnbCreditPaymentBatch credits={credits} onSaved={refreshCredit} />
       <div className="flex flex-wrap items-end gap-3 rounded-2xl border bg-white p-3">
         <Field label="Search credit customer">
-          <input className={inputCls} placeholder="Search name, phone or bill number" value={creditSearch}
+          <input className={inputCls} placeholder="Search party name or bill number" value={creditSearch}
             onChange={event => { setCreditSearch(event.target.value); setDetailId(""); }} />
         </Field>
         <Field label="Credit status">
@@ -4073,10 +4075,11 @@ function CashierReportTab(props: any) {
   const rows = useMemo(() => buildCashierSalesRows(db.operationBills, db.operationReturns, db.cashierPayments, db.counterSessions),
     [db.operationBills, db.operationReturns, db.cashierPayments, db.counterSessions]);
   const exportCashierReport = () => downloadExcelWorkbook(`SNB_Cashier_Report_${props.fromDate}_to_${props.toDate}.xls`, [
-    {name: 'Cashier Summary', rows: rows.map(row => ({CashierLogin:row.name,Sessions:row.sessions,GrossSales:row.grossSales,Discount:row.discount,Returns:row.returns,NetSales:row.netSales,Bills:row.bills,Cash:row.cash,UPI:row.upi,Card:row.card,CreditSales:row.credit,CreditCollected:row.creditCollected,AdvanceCollected:row.advance,AdvanceBalanceCollected:row.advanceBalance,TotalAmountHandled:row.totalAmount}))},
-    {name: 'Sales Bills', rows: db.operationBills.map(b => ({InvoiceNumber:b.billNo,DateIST:fmtDateTime(b.createdAt),RecordedAt:b.createdAt,Cashier:b.biller,Salesperson:b.salesperson,SalesAmount:b.total,Discount:b.discount,Payment:b.paymentMode,CounterSession:b.counterSessionId||''}))},
+    {name: 'Cashier Summary', rows: rows.map(row => ({CashierLogin:row.name,Sessions:row.sessions,GrossSales:row.grossSales,Discount:row.discount,Returns:row.returns,NetSales:row.netSales,Bills:row.bills,Cash:row.cash,UPI:row.upi,Card:row.card,CreditSales:row.credit,AdvanceCollected:row.advance,AdvanceBalanceCollected:row.advanceBalance,TotalAmountHandled:row.totalAmount}))},
+    {name:'Advance Orders',rows:(db.bookings||[]).map(b=>({Order:b.order,DateIST:fmtDateTime(b.date),Cashier:b.cashier,OrderValue:b.value,Advance:b.advance,Mode:b.mode,Status:b.status,FinalBill:b.finalBill}))},
+    {name: 'Sales Bills', rows: db.operationBills.map(b => ({BillType:billLabel(b),InvoiceNumber:b.billNo,DateIST:fmtDateTime(b.createdAt),RecordedAt:b.createdAt,Cashier:b.biller,Salesperson:b.salesperson,SalesAmount:b.total,Discount:b.discount,Payment:b.paymentMode,CounterSession:b.counterSessionId||''}))},
     {name: 'Return Receipts', rows: db.operationReturns.map(r => ({ReturnNo:r.returnNo,OriginalBill:r.originalBillNo,DateIST:fmtDateTime(r.createdAt),Cashier:r.returnedBy,ReturnAmount:r.total,RefundMode:r.returnPayMode||'',Reason:r.reason}))},
-    {name: 'Collections', rows: db.cashierPayments.map(p => ({InvoiceNumber:p.bill_no||'',DateIST:fmtDateTime(p.created_at),Cashier:p.cashier_username||p.collected_by||'Legacy / Unattributed',Purpose:p.payment_purpose,Mode:p.payment_mode,Amount:Number(p.amount),CounterSession:p.counter_session_id||''}))},
+    {name: 'Collections', rows: db.cashierPayments.filter(p=>p.payment_purpose!=='credit_settlement').map(p => ({InvoiceNumber:p.bill_no||'',DateIST:fmtDateTime(p.created_at),Cashier:p.cashier_username||p.collected_by||'Legacy / Unattributed',Purpose:p.payment_purpose,Mode:p.payment_mode,Amount:Number(p.amount),CounterSession:p.counter_session_id||''}))},
     {name: 'Report Details', rows: [{From:props.fromDate,To:props.toDate,SalesBills:db.operationBills.length,SalesAmount:db.operationBills.reduce((sum,b)=>sum+b.total,0),DateRule:'Sales use invoice creation date in IST, matching History. Collections and returns use their own recorded date. Counter closures retain their session business date. Prior advances and credit collections are not additional sales.'}]},
   ]);
 
@@ -4093,12 +4096,12 @@ function CashierReportTab(props: any) {
         <Kpi label="Total Amount Handled" value={money(grandTotalAmount)} icon={<WalletCards className="size-5" />} tone="purple" />
         <Kpi label="Top Cashier" value={best ? best.name : "-"} sub={best ? money(best.netSales) : undefined} icon={<BarChart3 className="size-5" />} tone="amber" />
       </div>
-      <p className="rounded-xl bg-blue-50 p-3 text-xs font-semibold text-blue-900">Sales follow the invoice date in IST, matching History and Excel. Collections follow their payment date. Counter Closure retains the original session date; an old session may include a next-day invoice.</p>
+      <p className="rounded-xl bg-blue-50 p-3 text-xs font-semibold text-blue-900">Sales follow the invoice date in IST, matching History and Excel. Advance deposits follow their payment date. Later credit collections are excluded. Advance balance is included in payment modes. Counter Closure retains the original session date; an old session may include a next-day invoice.</p>
       {props.dbReports.error && <div className="rounded-2xl bg-amber-50 p-3 text-xs font-bold text-amber-800 ring-1 ring-amber-100">Some database reports could not load: {props.dbReports.error}</div>}
       <Panel title="Cashier Accountability Report" icon={<BarChart3 className="size-4" />} action={<div className="flex flex-wrap gap-2"><button disabled={db.loading} className={cn(btnCls, "bg-white text-slate-700 ring-1 ring-slate-200 disabled:opacity-50")} onClick={() => void db.refresh()}><RefreshCcw className={cn("size-4", db.loading && "animate-spin")} /> Refresh</button><button disabled={db.loading || !!db.error} className={cn(btnCls, "bg-slate-950 text-white disabled:opacity-50")} onClick={exportCashierReport}><Download className="size-4" /> Excel</button></div>}>
         <DataTable
-          headers={["Rank", "Cashier Login", "Sessions", "Gross", "Discount", "Returns", "Net", "Bills", "Cash", "UPI", "Card", "Credit Sales", "Credit Collected", "Advance", "Total Amount"]}
-          rows={rows.map((row: any, index: number) => [`#${index + 1}`, row.name, row.sessions || "-", money(row.grossSales), money(row.discount), money(row.returns), <span key="net" className="font-black text-emerald-700">{money(row.netSales)}</span>, row.bills, money(row.cash), money(row.upi), money(row.card), money(row.credit), money(row.creditCollected), money(row.advance), <span key="total" className="font-black text-purple-700">{money(row.totalAmount)}</span>])}
+          headers={["Rank", "Cashier Login", "Sessions", "Gross", "Discount", "Returns", "Net", "Bills", "Cash", "UPI", "Card", "Credit Sales", "Advance balance", "Advance", "Total Amount"]}
+          rows={rows.map((row: any, index: number) => [`#${index + 1}`, row.name, row.sessions || "-", money(row.grossSales), money(row.discount), money(row.returns), <span key="net" className="font-black text-emerald-700">{money(row.netSales)}</span>, row.bills, money(row.cash), money(row.upi), money(row.card), money(row.credit), money(row.advanceBalance), money(row.advance), <span key="total" className="font-black text-purple-700">{money(row.totalAmount)}</span>])}
           empty={db.loading ? "Loading cashier sales data…" : db.error ? "Cashier report could not load completely. Refresh to retry." : "No cashier sales data found for the selected date range."}
           footer={rows.length > 0 ? [
             "Total", `${rows.length} Cashier${rows.length === 1 ? "" : "s"}`,
@@ -4112,7 +4115,7 @@ function CashierReportTab(props: any) {
             money(rows.reduce((s: number, r: any) => s + r.upi, 0)),
             money(rows.reduce((s: number, r: any) => s + r.card, 0)),
             money(rows.reduce((s: number, r: any) => s + r.credit, 0)),
-            money(rows.reduce((s: number, r: any) => s + r.creditCollected, 0)),
+            money(rows.reduce((s: number, r: any) => s + r.advanceBalance, 0)),
             money(rows.reduce((s: number, r: any) => s + r.advance, 0)),
             money(grandTotalAmount),
           ] : undefined}
@@ -4124,9 +4127,19 @@ function CashierReportTab(props: any) {
           </div>
         )}
       </Panel>
+      <Panel title="Advance orders — booking date (not additional sales)" icon={<Receipt className="size-4" />}>
+        <DataTable headers={['Order','Booked (IST)','Cashier','Order value','Advance','Mode','Status','Final bill']}
+          rows={(db.bookings||[]).map(b=>[b.order,fmtDateTime(b.date),b.cashier,money(b.value),money(b.advance),b.mode,b.status,b.finalBill||'—'])}
+          empty="No advance orders booked in this period." />
+      </Panel>
+      <Panel title="Advance orders — deposits by payment date" icon={<Receipt className="size-4" />}>
+        <DataTable headers={['Order','Date (IST)','Cashier','Mode','Deposit']}
+          rows={db.cashierPayments.filter(p=>p.payment_purpose==='advance_paid').map(p=>[p.bill_no||p.id,fmtDateTime(p.created_at),p.cashier_username||p.collected_by||'-',p.payment_mode,money(Number(p.amount))])}
+          empty="No advance deposits in this period." />
+      </Panel>
       <Panel title="Cashier bill details — invoice date" icon={<Receipt className="size-4" />}>
-        <DataTable headers={['Invoice','Date (IST)','Cashier','Salesperson','Sale amount','Payment']}
-          rows={db.operationBills.map(b=>[b.billNo,fmtDateTime(b.createdAt),b.biller,b.salesperson,money(b.total),b.paymentMode])}
+        <DataTable headers={['Bill type','Invoice','Date (IST)','Cashier','Salesperson','Sale amount','Payment']}
+          rows={db.operationBills.map(b=>[billLabel(b),b.billNo,fmtDateTime(b.createdAt),b.biller,b.salesperson,money(b.total),b.paymentMode])}
           empty={db.loading?'Loading bills…':'No sales bills for the selected date range.'}/>
       </Panel>
     </div>
@@ -7221,12 +7234,13 @@ function DailyClosureTab({ userName, ...props }: any) {
 
 export function HistoryTab(props: any) {
   const db = props.dbReports as ReturnType<typeof useSnbAdminReports>;
-  const historyRows = buildSalesRows({ ...props, branchBills: db.operationBills, branchReturns: db.operationReturns,
+  const billRows = buildSalesRows({ ...props, branchBills: db.operationBills, branchReturns: db.operationReturns,
     legacySalesRows: [], movementInRange: [], creditPaymentsInRange: [] })
     .filter((r: any) => r.type === 'Sale')
     .sort((a: any, b: any) => new Date(a.date).getTime() - new Date(b.date).getTime());
+  const historyRows=paymentHistory(db.operationBills,db.cashierPayments||[]);
   const itemMap = new Map<string, any>();
-  historyRows.forEach((r: any) => allocateReportItems(r.items || [], r.net).forEach((i: any) => {
+  billRows.forEach((r: any) => allocateReportItems(r.items || [], r.net).forEach((i: any) => {
     const day = new Date(r.date).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
     const key = `${day}|${i.itemName}|${i.unit || ''}`;
     const row = itemMap.get(key) || { business_date: day, item_name: i.itemName, unit: i.unit, quantity_sold: 0, gross_sales: 0, item_discount: 0, tax: 0, net_item_sales: 0, bill_count: 0 };
@@ -7251,7 +7265,7 @@ export function HistoryTab(props: any) {
         SalesBeforeReturns: db.operationBills.reduce((s, b) => s + b.total, 0),
         Returns: db.operationReturns.reduce((s, r) => s + r.total, 0),
         NetSales: historyRows.reduce((s: number, r: any) => s + r.net, 0) - db.operationReturns.reduce((s, r) => s + r.total, 0),
-        CreditSalesIncluded: db.operationBills.filter(b => b.paymentMode === 'credit').reduce((s, b) => s + b.total, 0),
+        CreditSalesIncluded: historyRows.filter(r=>r.payment==='credit').reduce((s,r)=>s+r.net,0),
         Bills: db.operationBills.length,
         Notes: 'Main billing ledger. Branch History and Bill Items SalesContribution sum to sales before returns. Returns are separate. Credit collections and advances are not additional sales.' }] },
       { name: 'Returns', rows: db.operationReturns.map(r => ({ ReturnNo: r.returnNo, OriginalBill: r.originalBillNo, Date: fmtDateTime(r.createdAt), Amount: r.total, Reason: r.reason })) },
@@ -7266,12 +7280,13 @@ export function HistoryTab(props: any) {
           SalesBeforeReturns: r.gross,
           ReturnAmount: r.returns,
           NetSales: r.net,
+          AmountByMode: r.amount,
           Payment: r.payment,
         })),
       },
       {
         name: "Bill Items",
-        rows: historyRows.flatMap((r: any) =>
+        rows: billRows.flatMap((r: any) =>
           allocateReportItems(r.items || [], r.net).map((item: any) => ({
             Type: r.type,
             BillNo: r.no,
@@ -7308,6 +7323,7 @@ export function HistoryTab(props: any) {
 
   return (
     <div className="space-y-4">
+      <p className="rounded-xl bg-blue-50 p-3 text-sm">Split payments have one row per mode. Advance deposits show zero sales. Final bills include applied deposits. Use Net Sales for sales totals.</p>
       <Panel
         title="SNB Branch History — includes credit sales; refunds shown separately"
         icon={<History className="size-4" />}
@@ -7335,13 +7351,14 @@ export function HistoryTab(props: any) {
                 <th className="p-2 text-right">Gross Sales</th>
                 <th className="p-2 text-right">Return Amount</th>
                 <th className="p-2 text-right">Net Sales</th>
+                <th className="p-2 text-right">Amount by mode</th>
                 <th className="p-2">Payment</th>
               </tr>
             </thead>
             <tbody>
               {historyRows.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="p-6 text-center font-bold text-slate-500">
+                  <td colSpan={10} className="p-6 text-center font-bold text-slate-500">
                     {emptyHistory}
                   </td>
                 </tr>
@@ -7390,11 +7407,12 @@ export function HistoryTab(props: any) {
                         <td className={cn("p-2 text-right font-black", r.net < 0 ? "text-red-600" : "text-emerald-700")}>
                           {money(r.net)}
                         </td>
+                    <td className="p-2 text-right">{money(r.amount)}</td>
                         <td className="p-2 uppercase">{String(r.payment)}</td>
                       </tr>
                       {expandedRow === rowKey && hasItems && (
                         <tr className="border-t bg-slate-50">
-                          <td colSpan={9} className="p-2">
+                          <td colSpan={10} className="p-2">
                             <div className="overflow-x-auto">
                               <table className="w-full min-w-[620px] text-xs">
                                 <thead>
@@ -7434,7 +7452,7 @@ export function HistoryTab(props: any) {
           </table>
         </div>
         {historyRows.length>0&&<div className="mt-3 flex items-center justify-between gap-3 text-xs">
-          <span>{historyRows.length} bills · Page {page} of {pages} · Excel includes all bills</span>
+          <span>{db.operationBills.length} bills · Page {page} of {pages} · Excel includes all bills</span>
           <div className="flex gap-2">
             <button type="button" disabled={page===1} onClick={()=>setHistoryPage(page-1)} className="rounded-lg border px-3 py-2 disabled:opacity-40">Previous</button>
             <button type="button" disabled={page===pages} onClick={()=>setHistoryPage(page+1)} className="rounded-lg border px-3 py-2 disabled:opacity-40">Next</button>
