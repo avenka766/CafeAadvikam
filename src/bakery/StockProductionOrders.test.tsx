@@ -21,14 +21,14 @@ it('prints one item, separates unmatched items and sends only the selected recip
   const plan = {materials:[material],issue:null,output_qty:4,output_unit:'kg'};
   const preview = vi.fn().mockResolvedValue(plan);
   const order = { id:'order', number:34, version:'v1', items:[
-    { index:0,queue_key:'q-1',group_key:'group-pak',order_batches:3,yield_qty:2,yield_unit:'kg',itemId:'mysore-pak', name:'Mysore Pak', quantity:6, unit:'kg', recipe:'Mysore Pak',issue:null },
-    { index:1,queue_key:'q-2',group_key:'group-cake',itemId:'custom',name:'Custom cake',quantity:3,unit:'kg',issue:'No matching recipe.' },
+    { index:0,group_key:'group-pak',order_batches:3,yield_qty:2,yield_unit:'kg',itemId:'mysore-pak', name:'Mysore Pak', quantity:6, unit:'kg', recipe:'Mysore Pak',issue:null },
+    { index:1,group_key:'group-cake',itemId:'custom',name:'Custom cake',quantity:3,unit:'kg',issue:'No matching recipe.' },
   ] };
   const click = async (label:string) => act(async () => host.querySelectorAll('button').forEach(button => {
     if (button.textContent === label) button.click();
   }));
   try {
-    await act(async () => root.render(<StockProductionOrders orders={[order,{...order,id:'order-2',number:35,items:[{...order.items[0],queue_key:'q-3',quantity:4,order_batches:2}]}]} materials={[{ id:'sugar', name:'Sugar', unit:'kg',
+    await act(async () => root.render(<StockProductionOrders orders={[order,{...order,id:'order-2',number:35,items:[{...order.items[0],quantity:4,order_batches:2}]}]} materials={[{ id:'sugar', name:'Sugar', unit:'kg',
       quantity:5, maximum:null,minimum:null }]} refresh={() => {}} busy={false} send={send} preview={preview}/>));
     expect(host.textContent).toContain('Mysore Pak · 10 kg');
     expect(host.textContent).not.toContain('Root Card');

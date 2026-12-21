@@ -1,3 +1,4 @@
+import { categoryOf, useDispatchCategories } from '@/bakery/dispatchCategories';
 import {invoiceReturnItems} from './dispatchRevisionValidation';
 import {businessDate, businessDateTime} from '@/lib/businessDate';
 import { useBakeryItemsStore } from './bakeryItemsStore';
@@ -5372,7 +5373,7 @@ function PlannerAllInvoicesTab({ active }: { active: boolean }) {
     return next;
   });
 
-  const filteredRows = useMemo(() => {
+  const baseRows = useMemo(() => {
     let list = bucketFilter === 'All' ? rows : rows.filter(r => r.bucket === bucketFilter);
     if (selectedParties.size > 0) list = list.filter(r => selectedParties.has(r.party));
     const q = search.trim().toLowerCase();
@@ -5380,6 +5381,8 @@ function PlannerAllInvoicesTab({ active }: { active: boolean }) {
     return list;
   }, [rows, bucketFilter, selectedParties, search]);
 
+  const categories = useDispatchCategories(baseRows);
+  const filteredRows = categories.rows;
   const { sorted: sortedRows, sortKey, sortDir, toggleSort } = useSortableRows<AllInvoiceRow>(
     filteredRows,
     (r, key) => {
@@ -5431,6 +5434,7 @@ function PlannerAllInvoicesTab({ active }: { active: boolean }) {
     }));
     const grand = billwiseRows.reduce((s, r) => s + r.netValue, 0);
     await exportWorkbook(`Planner_All_Invoices_${fromDate}_${toDate}`, [
+      ...categories.sheets,
       {
         // FEATURE: matches the exact reference layout — Date, Type, Voucher
         // No, Party Name, Net Value, Paymode, plus a Total row at the end.
@@ -5536,6 +5540,7 @@ function PlannerAllInvoicesTab({ active }: { active: boolean }) {
         </div>
       )}
 
+      {categories.controls}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Total Invoices" value={formatCurrency(grandTotal)} icon={<IndianRupee className="size-5" />} tone="slate" helper={`${grandCount} invoices`} />
         <StatCard label="TO — SNB & VRSNB" value={formatCurrency(totalsByBucket.TO.value)} icon={<Truck className="size-5" />} tone="blue" helper={`${totalsByBucket.TO.count} invoices`} />
@@ -5587,7 +5592,7 @@ function PlannerAllInvoicesTab({ active }: { active: boolean }) {
                   <td className="p-3 text-muted-foreground">{allInvoicesFmtDate(r.date)} · {allInvoicesFmtTime(r.date)}</td>
                   <td className="p-3"><span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] font-black uppercase ring-1', INVOICE_BUCKET_TONE[r.bucket])}>{r.scopeLabel}</span></td>
                   <td className="p-3 text-foreground">{r.party}</td>
-                  <td className="p-3 text-right tabular-nums text-muted-foreground">{r.itemCount}</td>
+                  <td className="p-3 text-right tabular-nums text-muted-foreground">{r.itemCount}<div className="text-xs">{categories.category || [...new Set(r.printRecord.items.map(i=>categoryOf(i.itemName)))].join(', ')}</div></td>
                   <td className="p-3 text-right font-black text-foreground">{formatCurrency(r.total)}</td>
                   <td className="p-3 text-muted-foreground">{allInvoicesPaymodeFor(r)}</td>
                   <td className="p-3"><span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] font-black uppercase ring-1', allInvoicesStatusDisplay(r).tone)}>{allInvoicesStatusDisplay(r).label}</span></td>
