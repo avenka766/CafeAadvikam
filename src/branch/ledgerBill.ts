@@ -4,6 +4,8 @@ import {supabase} from '@/lib/supabase';
 const num = (value: unknown) => Number(value) || 0;
 const roundMoney = (value: number) => Math.round(value * 100) / 100;
 
+type LedgerCounter = { cashier_display_name: string | null };
+
 export type LedgerBillRow = {
   id: string;
   bill_no: string;
@@ -14,7 +16,7 @@ export type LedgerBillRow = {
   salesperson: string | null;
   biller: string | null;
   cashier_username?: string | null;
-  cashier_counter?: { cashier_display_name: string | null } | null;
+  cashier_counter?: LedgerCounter | LedgerCounter[] | null;
   subtotal: number | string;
   discount: number | string;
   discount_percent?: number | string | null;
@@ -52,7 +54,8 @@ export type LedgerBillRow = {
 export function ledgerCashierName(row: Pick<LedgerBillRow, 'biller' | 'cashier_username' | 'cashier_counter'>) {
   const biller = row.biller?.trim();
   const login = row.cashier_username?.trim();
-  const counterName = row.cashier_counter?.cashier_display_name?.trim();
+  const counter = Array.isArray(row.cashier_counter) ? row.cashier_counter[0] : row.cashier_counter;
+  const counterName = counter?.cashier_display_name?.trim();
   const namedBiller = biller && !/^(staff|cashier|biller)$/i.test(biller) && biller.toLowerCase() !== login?.toLowerCase();
   return (namedBiller ? biller : counterName || login || biller) || '';
 }

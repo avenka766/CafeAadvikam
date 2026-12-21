@@ -6,6 +6,8 @@ beforeEach(()=>{vi.clearAllMocks();mock.from.mockReturnValue(mock);mock.select.m
 it('shows the named counter operator for a shared cashier login and keeps names on older bills',()=>{
  const shared={biller:'snb-login',cashier_username:'snb-login',cashier_counter:{cashier_display_name:'Counter Operator'}};
  expect(ledgerCashierName(shared)).toBe('Counter Operator');
+  expect(ledgerCashierName({...shared,cashier_counter:[shared.cashier_counter]})).toBe('Counter Operator');
+  expect(ledgerCashierName({...shared,cashier_counter:[]})).toBe('snb-login');
  expect(ledgerCashierName({...shared,biller:'Cashier at Sale'})).toBe('Cashier at Sale');
  expect(ledgerCashierName({biller:'Historical Cashier'})).toBe('Historical Cashier');
  expect(ledgerCashierName({biller:null,cashier_username:'saved-login'})).toBe('saved-login');
