@@ -1,3 +1,4 @@
+import {partyKey} from '@/lib/creditParty';
 import { useRef, useState } from 'react';
 import { useAuthStore } from '@/stores/authStore';
 import { supabase } from '@/lib/supabase';
@@ -44,11 +45,11 @@ export default function SnbCreditPaymentBatch({ credits, onSaved }: {
   const inFlight = useRef(false);
 
   const open = credits.filter(credit => !credit.cancelledAt && credit.creditAmount > 0);
-  const parties = new Map(open.map(credit => [snbCreditPartyKey(credit),
-    [credit.customerName, credit.customerPhone].filter(Boolean).join(' · ')]));
+  const parties = new Map(open.map(credit => [partyKey(credit),
+    credit.customerName?.trim() || 'Unnamed · '+credit.billNo]));
   const options = [...parties].filter(([, label]) => label.toLowerCase().includes(partySearch.trim().toLowerCase()))
     .sort(([, a], [, b]) => a.localeCompare(b));
-  const bills = party ? open.filter(credit => snbCreditPartyKey(credit) === party) : [];
+  const bills = party ? open.filter(credit => partyKey(credit) === party) : [];
   const visible = bills.filter(credit => (credit.billNo + ' ' + credit.createdAt.slice(0, 10) + ' ' + businessDateTime(credit.createdAt))
     .toLowerCase().includes(billSearch.trim().toLowerCase()));
   const selected = bills.filter(credit => values[credit.id]?.trim() && Number(values[credit.id]) !== 0);
@@ -73,8 +74,13 @@ export default function SnbCreditPaymentBatch({ credits, onSaved }: {
       })) {
         setMessage('Enter valid amounts up to the amount due on each bill. A batch can cover up to 100 bills.'); return;
       }
+      // The posting RPC validates its own customer identity. A display name
+      // may cover multiple accounts, which must be settled independently.
+      if(new Set(selected.map(snbCreditPartyKey)).size>1){
+        setMessage('This party has separate billing accounts. Submit each account separately.');return;
+      }
       request = {
-        p_request: crypto.randomUUID(), p_party: party, p_mode: mode, p_reference: reference.trim() || null,
+        p_request: crypto.randomUUID(), p_party: snbCreditPartyKey(selected[0]), p_mode: mode, p_reference: reference.trim() || null,
         p_remarks: remarks.trim(), p_allocations: selected.map(credit => ({ creditId: credit.id, amount: amountFor(credit.id) })),
       };
     }
@@ -127,7 +133,7 @@ export default function SnbCreditPaymentBatch({ credits, onSaved }: {
       <section className="space-y-3 rounded-2xl border bg-slate-50 p-4">
         <h3 className="font-black">{batchEnabled ? 'Credit Payment Batch' : 'Collect Credit Payment'}</h3>
         <fieldset className="space-y-3" disabled={saving || Boolean(pending)}>
-          <label className="block text-xs font-bold">Find party<input className={field} placeholder="Search customer name or phone" value={partySearch} onChange={event => setPartySearch(event.target.value)} /></label>
+          <label className="block text-xs font-bold">Find party<input className={field} placeholder="Search party name" value={partySearch} onChange={event => setPartySearch(event.target.value)} /></label>
           <label className="block text-xs font-bold">Party<select className={field} value={party} onChange={event => { setParty(event.target.value); setValues({}); setBillSearch(''); }}>
             <option value="">Choose a party</option>
             {party && !options.some(([key]) => key === party) && <option value={party}>{parties.get(party) ?? 'Selected party'}</option>}

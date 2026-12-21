@@ -1,3 +1,4 @@
+import { categoryOf, useDispatchCategories } from '@/bakery/dispatchCategories';
 // src/components/admin/AdminDispatchDetailsTab.tsx
 // FEATURE (2026-09-03): "Create a new tab called Dispatch details — they
 // should clearly see all the details of the planner dispatch details, they
@@ -237,13 +238,15 @@ export default function AdminDispatchDetailsTab() {
     return [...fromInvoices, ...fromSales].sort((a, b) => b.invoiceNo.localeCompare(a.invoiceNo, undefined, { numeric: true, sensitivity: 'base' }));
   }, [invoices, sales, hosurPaymentByInvoiceNo]);
 
-  const filteredRows = useMemo(() => {
+  const baseRows = useMemo(() => {
     let list = bucketFilter === 'All' ? rows : rows.filter(r => r.bucket === bucketFilter);
     const q = search.trim().toLowerCase();
     if (q) list = list.filter(r => r.invoiceNo.toLowerCase().includes(q) || r.party.toLowerCase().includes(q) || r.dispatchedBy.toLowerCase().includes(q));
     return list;
   }, [rows, bucketFilter, search]);
 
+  const categories = useDispatchCategories(baseRows);
+  const filteredRows = categories.rows;
   // FEATURE (2026-09-05): "Also allow sort in all the tab" — click any
   // column header to sort; defaults to newest-first same as before.
   const { sorted: sortedRows, sortKey, sortDir, toggleSort } = useSortableRows<Row>(
@@ -269,22 +272,22 @@ export default function AdminDispatchDetailsTab() {
   // counting them would overstate what was actually dispatched/sold.
   const totalsByBucket = useMemo(() => {
     const map: Record<Bucket, { count: number; value: number }> = { TO: { count: 0, value: 0 }, SALES: { count: 0, value: 0 }, Cake: { count: 0, value: 0 } };
-    for (const r of rows) {
+    for (const r of filteredRows) {
       if (r.status === 'cancelled') continue;
       map[r.bucket].count += 1; map[r.bucket].value += r.total;
     }
     return map;
-  }, [rows]);
+  }, [filteredRows]);
   const grandTotal = totalsByBucket.TO.value + totalsByBucket.SALES.value + totalsByBucket.Cake.value;
   const grandCount = totalsByBucket.TO.count + totalsByBucket.SALES.count + totalsByBucket.Cake.count;
 
   const exportExcel = async () => {
     const XLSX = await import('@/lib/exportAdminReport');
     const sheetFor = (bucket: Bucket) => {
-      const bucketRows = rows.filter(r => r.bucket === bucket);
-      const itemRows = bucketRows.flatMap(r => r.record.items.map(i => ({
+      const bucketRows = filteredRows.filter(r => r.bucket === bucket);
+      const itemRows = bucketRows.flatMap(r => r.record.items.filter(i=>!categories.category || categoryOf(i.itemName)===categories.category).map(i => ({
         invoiceNo: r.invoiceNo, source: r.scopeLabel, party: r.party, date: fmtDateTime(r.date),
-        itemName: i.itemName, unit: i.unit, quantity: i.quantity, unitPrice: i.unitPrice, lineTotal: i.lineTotal,
+        category:categoryOf(i.itemName), itemName: i.itemName, unit: i.unit, quantity: i.quantity, unitPrice: i.unitPrice, lineTotal: i.lineTotal,
         invoiceTotal: r.total, dispatchedBy: r.dispatchedBy, status: statusLabelForExport(r),
       })));
       return {
@@ -292,6 +295,7 @@ export default function AdminDispatchDetailsTab() {
         columns: [
           { header: 'Invoice No', key: 'invoiceNo', width: 16 }, { header: 'Source', key: 'source', width: 10 },
           { header: 'Party', key: 'party', width: 22 }, { header: 'Date', key: 'date', width: 20 },
+            { header:'Category', key:'category' },
           { header: 'Item', key: 'itemName', width: 28 }, { header: 'Unit', key: 'unit' }, { header: 'Qty', key: 'quantity' },
           { header: 'Unit Price', key: 'unitPrice' }, { header: 'Line Total', key: 'lineTotal' },
           { header: 'Invoice Total', key: 'invoiceTotal' }, { header: 'Dispatched By', key: 'dispatchedBy', width: 16 },
@@ -301,6 +305,7 @@ export default function AdminDispatchDetailsTab() {
       };
     };
     await XLSX.exportWorkbook(`Admin_Dispatch_Details_${fromDate}_${toDate}`, [
+      ...categories.sheets,
       {
         name: 'Summary', title: `Dispatch Details — Summary (${fromDate} to ${toDate})`,
         columns: [{ header: 'Group', key: 'group', width: 26 }, { header: 'Invoices', key: 'count' }, { header: 'Total Value', key: 'value' }],
@@ -329,7 +334,7 @@ export default function AdminDispatchDetailsTab() {
           { header: 'Total Sales', key: 'totalSales' }, { header: 'Cash', key: 'cash' }, { header: 'UPI', key: 'upi' }, { header: 'Card', key: 'card' },
           { header: 'Salesperson', key: 'salesperson', width: 14 }, { header: 'Biller', key: 'biller', width: 16 }, { header: 'Status', key: 'status', width: 12 },
         ],
-        rows: rows.map(r => {
+        rows: filteredRows.map(r => {
           const cancelled = r.status === 'cancelled';
           const mode = (r.paymentMode || '').toLowerCase();
           const cash = !cancelled && mode === 'cash' ? r.total : 0;
@@ -362,13 +367,13 @@ export default function AdminDispatchDetailsTab() {
       ],
       sections: [
         {
-          heading: rows.length > PDF_CAP ? `Bill-wise (first ${PDF_CAP} of ${rows.length})` : 'Bill-wise',
+          heading: filteredRows.length > PDF_CAP ? `Bill-wise (first ${PDF_CAP} of ${filteredRows.length})` : 'Bill-wise',
           columns: [
             { header: 'Invoice No', width: 30 }, { header: 'Group', width: 18 }, { header: 'Party', width: 40 },
             { header: 'Items', width: 16, align: 'right' }, { header: 'Total', width: 24, align: 'right' }, { header: 'Date', width: 34 },
             { header: 'Status', width: 20 },
           ],
-          rows: rows.slice(0, PDF_CAP).map(r => [r.invoiceNo, BUCKET_LABEL[r.bucket], r.party, String(r.itemCount), pdfMoney(r.total), fmtDateTime(r.date), statusLabelForExport(r)]),
+          rows: filteredRows.slice(0, PDF_CAP).map(r => [r.invoiceNo, BUCKET_LABEL[r.bucket], r.party, String(r.itemCount), pdfMoney(r.total), fmtDateTime(r.date), statusLabelForExport(r)]),
         },
       ],
     });
@@ -401,6 +406,7 @@ export default function AdminDispatchDetailsTab() {
         </div>
       </div>
 
+      {categories.controls}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard label="Total Dispatched" value={formatCurrency(grandTotal)} icon={<IndianRupee className="size-5" />} tone="bg-slate-50 text-slate-700 ring-slate-200" sub={`${grandCount} invoices`} />
         <KpiCard label="TO — SNB & VRSNB" value={formatCurrency(totalsByBucket.TO.value)} icon={<Truck className="size-5" />} tone={BUCKET_TONE.TO} sub={`${totalsByBucket.TO.count} invoices`} />
@@ -465,7 +471,7 @@ export default function AdminDispatchDetailsTab() {
                       <td className="p-3 text-slate-500">{fmtTime(r.date)}</td>
                       <td className="p-3"><span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] font-black uppercase ring-1', BUCKET_TONE[r.bucket])}>{r.scopeLabel}</span></td>
                       <td className="p-3 text-slate-700">{r.party}</td>
-                      <td className="p-3 text-right tabular-nums text-slate-500">{r.itemCount}</td>
+                      <td className="p-3 text-right tabular-nums text-slate-500">{r.itemCount}<div className="text-xs">{categories.category || [...new Set(r.record.items.map(i=>categoryOf(i.itemName)))].join(', ')}</div></td>
                       <td className="p-3 text-right font-black text-slate-900">{formatCurrency(r.total)}</td>
                       <td className="p-3 text-slate-500">{r.dispatchedBy}</td>
                       <td className="p-3">
@@ -523,12 +529,12 @@ export default function AdminDispatchDetailsTab() {
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-200">
-                              {(r.record.originalItems ?? r.record.items).map((i, idx) => {
+                              {(r.record.originalItems ?? r.record.items).filter(i=>!categories.category||categoryOf(i.itemName)===categories.category).map((i, idx) => {
                                 const netItem = r.record.items.find(n => n.itemName.trim().toLowerCase() === i.itemName.trim().toLowerCase() && n.unit === i.unit);
                                 const returnedQty = r.record.returnLog.reduce((s, entry) => s + entry.items.filter(it => it.itemName.trim().toLowerCase() === i.itemName.trim().toLowerCase() && it.unit === i.unit).reduce((s2, it) => s2 + it.qty, 0), 0);
                                 return (
                                   <tr key={idx}>
-                                    <td className="py-1.5 font-semibold text-slate-700">{i.itemName}{i.isExtra && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[9px] font-black text-amber-700">EXTRA</span>}</td>
+                                    <td className="py-1.5 font-semibold text-slate-700">{i.itemName} · {categoryOf(i.itemName)}{i.isExtra && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[9px] font-black text-amber-700">EXTRA</span>}</td>
                                     {r.record.returnLog.length > 0 ? (
                                       <>
                                         <td className="py-1.5 text-right tabular-nums">{i.quantity}</td>
@@ -547,8 +553,8 @@ export default function AdminDispatchDetailsTab() {
                             </tbody>
                           </table>
                           <div className="mt-3 flex flex-wrap gap-4 border-t border-slate-200 pt-3 text-xs font-semibold text-slate-500">
-                            <span>Subtotal: <b className="text-slate-800">{formatCurrency(r.subtotal)}</b></span>
-                            <span>Discount: <b className="text-slate-800">{formatCurrency(r.discountAmount)}</b></span>
+                            <span>Invoice subtotal: <b className="text-slate-800">{formatCurrency(r.subtotal)}</b></span>
+                            <span>Invoice discount: <b className="text-slate-800">{formatCurrency(r.discountAmount)}</b></span>
                             <span>Total: <b className="text-slate-800">{formatCurrency(r.total)}</b></span>
                             {r.record.notes && <span className="flex items-center gap-1"><Receipt className="size-3" /> {r.record.notes}</span>}
                           </div>
