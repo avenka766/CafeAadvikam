@@ -1,3 +1,4 @@
+import {billKey,cancellationKind,separateCancellations} from '@/lib/billCancellations';
 import { buildSalesAnalytics } from './salesAnalytics';
 import { REPORT_SOURCES, type ReportSnapshot, type SourceRow } from './reportSources';
 
@@ -99,7 +100,30 @@ function canonicalSales(snapshot: ReportSnapshot): SourceRow[] {
 }
 
 export function buildReportSections(snapshot: ReportSnapshot, branches: string[]): ReportSection[] {
-  const sales = canonicalSales(snapshot);
+  const operations=snapshot.operations?.rows||[];
+  const reversed=operations.filter(r=>r.record_type==='return' && r.status!=='Deleted').map(r=>{
+    const p=payload(r);
+    return {branch:r.branch,return_no:p.returnNo,bill_no:p.originalBillNo,amount:p.total,created_at:p.createdAt,reason:p.reason,payment_mode:p.returnPayMode};
+  });
+  const {entries}=separateCancellations(snapshot.bills?.rows||[],[...reversed,...(snapshot.returns?.rows||[])],
+    operations.filter(r=>r.record_type==='advance_order' && /^cancelled$/i.test(String(r.status))));
+  for(const c of snapshot.credits?.rows||[]){
+    if(!c.cancelled_at || !c.bill_no)continue;
+    const key=billKey(c.branch,c.bill_no);
+    const bill=snapshot.bills?.rows.find(b=>billKey(b.branch,b.bill_no)===key);
+    if(bill && !entries.has(key))entries.set(key,{branch:String(c.branch),bill:String(c.bill_no),kind:'Credit',date:String(c.cancelled_at),amount:n(bill.total),refund:'',mode:'',receipt:'',reason:String(c.cancellation_reason||''),status:'Cancelled'});
+  }
+  const cancelled=(branch:unknown,no:unknown)=>entries.has(billKey(branch,no));
+  const sales=canonicalSales(snapshot).filter(r=>!cancelled(r.branch,r.reference));
+  const isCancellation=(row:SourceRow)=>!!cancellationKind(row.return_no,row.reason);
+  const clean={...snapshot};
+  if(snapshot.returns)clean.returns={...snapshot.returns,rows:snapshot.returns.rows.filter(r=>!isCancellation(r))};
+  if(snapshot.operations)clean.operations={...snapshot.operations,rows:operations.filter(r=>{
+    const p=payload(r);
+    if(r.record_type==='return')return !cancellationKind(p.returnNo,p.reason);
+    return !['advance_final_bill','bill'].includes(String(r.record_type)) || !cancelled(r.branch,p.billNo);
+  })};
+  snapshot=clean;
   const returnMap = new Map<string, SourceRow>();
   for (const row of snapshot.operations?.rows || []) {
     if (row.record_type !== 'return' || row.status === 'Deleted') continue;
@@ -110,12 +134,12 @@ export function buildReportSections(snapshot: ReportSnapshot, branches: string[]
     const list = sales.filter(row => row.branch === branch);
     const billed = list.reduce((sum, row) => sum + n(row.total), 0);
     const returns = [...returnMap.values()].filter(row => row.branch === branch).reduce((sum, row) => sum + n(row.amount), 0);
-    const credit = (snapshot.credits?.rows || []).filter(row => row.branch === branch && row.status !== 'settled').reduce((sum, row) => sum + n(row.credit_amount), 0);
+    const credit = (snapshot.credits?.rows || []).filter(row => row.branch === branch && row.status !== 'settled' && !row.cancelled_at && !cancelled(row.branch,row.bill_no)).reduce((sum, row) => sum + n(row.credit_amount), 0);
     return { Branch: branch, 'Sale records': list.length, 'Recorded sales (INR)': billed, 'Sales returns (INR)': returns,
       'Sales less returns (INR)': billed - returns, 'Current credit due (INR)': credit };
   });
   const salesSources = ['operations', 'bills', 'cafe', 'legacy'];
-  const salesReady = salesSources.every(id => snapshot[id]?.status === 'ready');
+  const salesReady = [...salesSources,'returns','credits'].every(id => snapshot[id]?.status === 'ready');
   const summaryReady = [...salesSources, 'returns', 'credits'].every(id => snapshot[id]?.status === 'ready');
   if (!summaryReady) summary.forEach(row => {
     Object.keys(row).filter(key => key !== 'Branch').forEach(key => { row[key] = null; });
@@ -136,9 +160,10 @@ export function buildReportSections(snapshot: ReportSnapshot, branches: string[]
   if (analyticsReady) result.push(...buildSalesAnalytics(snapshot, sales));
   else for (const [id, title] of [['topItems', 'Top items by revenue'], ['categories', 'Category revenue']]) result.push({ id, title, group: 'Overview', sourceId: 'analytics', description: 'Revenue rankings require complete sales, item and category data.', rows: [{ Status: 'Waiting for complete source data. Check Data coverage.' }] });
   result.push(...expandSection({ id: 'sales', title: 'Sales summary detail', group: 'Sales', sourceId: 'summary', description: 'These records make up the recorded sales summary. Legacy item rows are not counted as separate invoices.' }, sales));
+  result.push(...expandSection({id:'cancelled',title:'Cancelled Bills',group:'Sales',sourceId:'summary',description:'Excluded from sales and returns. Advance deposits and credit reversals are identified by type.'},[...entries.values()]));
   for (const source of REPORT_SOURCES) {
-    const returnIds = new Set((snapshot.bills?.rows || []).filter(row => row.bill_type === 'return').map(row => row.id));
-    const records = (snapshot[source.id]?.rows || []).filter(row => source.id === 'bills' ? row.bill_type !== 'return' : source.id === 'billItems' ? !returnIds.has(row.bill_id) : true);
+    const returnIds = new Set((snapshot.bills?.rows || []).filter(row => row.bill_type === 'return' || cancelled(row.branch,row.bill_no)).map(row => row.id));
+    const records = (snapshot[source.id]?.rows || []).filter(row => source.id === 'bills' ? row.bill_type !== 'return' && !cancelled(row.branch,row.bill_no) : source.id === 'billItems' ? !returnIds.has(row.bill_id) : true);
     const description = source.scope === 'current' ? 'Current register across all dates, as at the report refresh. This is not a historical closing balance.' : 'Activity in the selected date range. All values are preserved as recorded.';
     if (source.table === 'branch_operation_records') {
       const defaults = source.types || [];

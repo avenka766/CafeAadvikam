@@ -24,7 +24,7 @@ export const REPORT_SOURCES: ReportSource[] = [
   { id: 'creditPayments', title: 'Credit collections', group: 'Credit & advances', table: 'branch_credit_payments', date: 'created_at' },
   { id: 'catalog', title: 'Branch item catalogue', group: 'Reference', table: 'branch_items', scope: 'current', orderColumn: 'barcode' },
   // Keep every operation type, including types added by later app versions.
-  { id: 'operations', title: 'Operation history', group: 'Operations', table: 'branch_operation_records', date: 'created_at', types: ['bill', 'advance_final_bill', 'return', 'bill_duplicate_print'] },
+  { id: 'operations', title: 'Operation history', group: 'Operations', table: 'branch_operation_records', date: 'created_at', types: ['bill', 'advance_final_bill', 'return', 'bill_duplicate_print','advance_order'] },
   { id: 'advancePayments', title: 'Advance receipts', group: 'Credit & advances', table: 'branch_advance_payments', date: 'created_at' },
   { id: 'paymentEdits', title: 'Branch payment edits', group: 'Money', table: 'branch_payment_mode_edits', date: 'changed_at' },
   { id: 'cafePaymentEdits', title: 'Cafe payment edits', group: 'Money', table: 'cafe_payment_mode_edits', date: 'changed_at', cafeOnly: true },
