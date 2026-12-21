@@ -188,6 +188,7 @@ function printAdvanceSalesOrder(payload: {
 }
 
 const HISTORY_BILL_SELECT = `${LEDGER_BILL_SELECT}, cashier_username, cashier_counter:branch_counter_sessions!branch_bill_headers_counter_session_id_fkey(cashier_display_name)`;
+const HISTORY_SEARCH_SELECT = `${HISTORY_BILL_SELECT}, cashier_match:branch_counter_sessions!branch_bill_headers_counter_session_id_fkey()`;
 
 export function BranchBillHistoryProTab({ branch }: ModuleProps) {
   const { bills, markBillDuplicate } = useBranchOpsStore();
@@ -221,8 +222,8 @@ export function BranchBillHistoryProTab({ branch }: ModuleProps) {
       else cutoff.setMonth(cutoff.getMonth() - historyWindowMonths);
       const from = (historyPage - 1) * historyPageSize;
       const term = query.trim();
-      let request = supabase.from('branch_bill_headers')
-        .select(term ? HISTORY_BILL_SELECT + ', cashier_match:branch_counter_sessions!branch_bill_headers_counter_session_id_fkey()' : HISTORY_BILL_SELECT)
+      const headers = supabase.from('branch_bill_headers');
+      let request = (term ? headers.select(HISTORY_SEARCH_SELECT) : headers.select(HISTORY_BILL_SELECT))
         .eq('branch', branch)
         .neq('bill_type', 'return')
         .not('bill_no', 'like', '*-RET-*')
@@ -238,7 +239,7 @@ export function BranchBillHistoryProTab({ branch }: ModuleProps) {
           .order('id', { ascending: false }).range(from, from + historyPageSize).abortSignal(controller.signal);
         if (controller.signal.aborted) return;
         if (error) throw new Error(error.message);
-        const rows = (data ?? []) as LedgerBillRow[];
+        const rows: LedgerBillRow[] = data ?? [];
         setHasNextLedgerPage(rows.length > historyPageSize);
         setLedgerBills(rows.slice(0, historyPageSize).map(row => mapLedgerBillRow(row, branch)));
       } catch {
@@ -292,7 +293,7 @@ export function BranchBillHistoryProTab({ branch }: ModuleProps) {
         await printCounterBill(bill, true);
         return;
       }
-      const freshBill = mapLedgerBillRow(data as LedgerBillRow, branch);
+      const freshBill = mapLedgerBillRow(data, branch);
       const { error: markError } = await supabase.rpc('mark_branch_bill_duplicate_secure', {
         p_branch: branch,
         p_bill_id: bill.id,
