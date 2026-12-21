@@ -90,19 +90,9 @@ const AdminAlertsPage = lazy(() => import('@/pages/AdminAlertsPage'));
 
 // New builds require an individual login. Existing installed Owner builds remain
 // unchanged until replacement; no shared account secret is bundled here.
-// FEATURE (2026-09-08): "in planner apk only the planner should be able to
-// login, others should not be able to login — same for the other 2 apk
-// files." Each native build is single-purpose (see the 3 mobile-apps/*
-// capacitor.config.ts files), but until now anyone's real login/password
-// still worked in any of them — a branch_snb staff member's account, for
-// instance, could log into the Planner app just fine. This is a hard
-// allow-list per real installed appId (read the same way Owner's own
-// auto-login check above already does — App.getInfo() reads the actual
-// Android manifest, not anything baked into the shared JS bundle, so all
-// four native apps compiling from this SAME dist/ can still tell each other
-// apart). Not present in this map (e.g. Owner's or the web app) -> no gate.
+// The former Admin package is now the shared staff app. ProtectedRoute still
+// enforces user permissions. Only dedicated single-role apps restrict sign-in.
 const NATIVE_APP_ROLE_GATE: Record<string, UserRole[]> = {
-  'com.cafeaadvikam.admin': ['admin', 'admin_snb', 'admin_vrsnb'],
   'com.cafeaadvikam.planner': ['planner'],
   'com.cafeaadvikam.store': ['store'],
   'com.cafeaadvikam.branchstaff': ['receiver_snb', 'receiver_vrsnb'],
