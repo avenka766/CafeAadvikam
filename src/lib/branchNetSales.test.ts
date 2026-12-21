@@ -72,7 +72,11 @@ it('writes a single, numeric, reconciled footer to each sales sheet in the downl
  let download: NodeBlob | undefined;
  vi.stubGlobal('Blob', NodeBlob);
  vi.stubGlobal('URL', class extends URL {
-   static createObjectURL(blob: NodeBlob) { download = blob; return 'blob:test'; }
+   static createObjectURL(blob: Blob | MediaSource | NodeBlob) {
+     if (!(blob instanceof NodeBlob)) throw new Error('Expected a workbook Blob');
+     download = blob;
+     return 'blob:test';
+   }
    static revokeObjectURL() {}
  });
  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});

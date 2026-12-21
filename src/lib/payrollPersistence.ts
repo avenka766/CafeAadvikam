@@ -9,7 +9,7 @@ export async function savePayrollDay(employeeId:string,year:number,month:number,
 }
 export async function savePayrollTimes(employeeId: string, year: number, month: number, day: number, value: AttendanceTimes) {
   const { error } = await supabase.from('attendance').upsert({
-    employee_id: employeeId, year, month, day, in_time: value.in_time ?? null, out_time: value.out_time ?? null,
+    employee_id: employeeId, year, month, day, in_time: value.in_time ?? null, out_time: value.out_time ?? null, extra_shifts:value.extra_shifts ?? [],
   }, { onConflict: 'employee_id,year,month,day' });
   if (error) throw new Error(error.message || 'Shift times could not be saved.');
 }

@@ -44,3 +44,28 @@ it('blocks export when a new invoice arrives between sales and payment reads',as
  mocks.check.mockResolvedValueOnce({data:{count:2,total:150},error:null});
  await expect(loadSnbCanonicalHistory('2026-10-16','2026-10-16',true)).rejects.toThrow('Sales changed');
 });
+
+it('joins an earlier deposit to an advance final credit bill without later settlements',async()=>{
+ mocks.verified.mockResolvedValueOnce({data:[{id:'a',bill_no:'SNB-42',bill_type:'advance_final',notes:'SNB-ADV-20',status:'original',total:100}]})
+ .mockResolvedValueOnce({data:[{id:'item',bill_id:'a',line_total:100}]})
+ .mockResolvedValueOnce({data:[{id:'pay',bill_no:'SNB-42',amount:50,payment_purpose:'credit_settlement'}]});
+ mocks.rows.mockResolvedValueOnce({data:[{bill_id:'a',payment_mode:'cash',amount:10}]})
+ .mockResolvedValueOnce({data:[]})
+ .mockResolvedValueOnce({data:[]})
+ .mockResolvedValueOnce({data:[{bill_no:'SNB-ADV-20',payment_mode:'upi',amount:40}]})
+ .mockResolvedValueOnce({data:[{record_no:'SNB-ADV-25',paymentMode:'credit',advanceAmount:50,status:'Pending Store Confirmation'}]})
+ .mockResolvedValueOnce({data:[{bill_no:'SNB-42'}]});
+ const result=await loadSnbCanonicalHistory('2026-10-16','2026-10-16',true);
+ expect(result.operationBills[0]).toMatchObject({paymentMode:'credit',source:'advance-final',split:{cash:10,upi:40}});
+ expect(result.cashierPayments).toEqual([]);
+ expect(result.bookings[0]).toMatchObject({order:'SNB-ADV-25',mode:'credit',advance:50});
+});
+it('excludes a later cancellation from the original credit sale period',async()=>{
+ mocks.verified.mockResolvedValueOnce({data:[{id:'a',bill_no:'SNB-42',bill_type:'credit',status:'original',total:100}]})
+ .mockResolvedValueOnce({data:[{id:'item',bill_id:'a',line_total:100}]});
+ mocks.rows.mockResolvedValueOnce({data:[]}).mockResolvedValueOnce({data:[]})
+ .mockResolvedValueOnce({data:[{id:'x',branch:'SNB',bill_no:'SNB-42',return_no:'SNB-CREDIT-CANCEL-x',amount:100}]});
+ const result=await loadSnbCanonicalHistory('2026-10-16','2026-10-16');
+ expect(result.operationBills).toEqual([]);
+ expect(result.operationReturns).toEqual([]);
+});

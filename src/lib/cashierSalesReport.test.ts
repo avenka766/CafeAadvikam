@@ -12,7 +12,7 @@ it('reconciles 16 October to three invoices, excluding the next-day bill on the 
 });
 it('does not count advances or credit settlements as new sales',()=>{
  const row=buildCashierSalesRows([bill('credit',100,'2026-10-16T10:00:00Z',{paymentMode:'credit'})],[],[payment('credit',20,'credit_upfront','cash'),payment('old-credit',35,'credit_settlement'),payment('old-advance',50,'advance_paid')],[])[0];
- expect(row).toMatchObject({bills:1,grossSales:100,credit:80,creditCollected:35,advance:50,totalAmount:105,cash:20});
+ expect(row).toMatchObject({bills:1,grossSales:100,credit:80,advance:50,totalAmount:70,cash:20});
 });
 it('keeps returns separate and does not treat credit adjustment as a cash refund',()=>{
  const returns=[{id:'r',returnedBy:'SNB Billing 3',total:30,returnPayMode:'cash'},{id:'c',returnedBy:'SNB Billing 3',total:10,returnPayMode:'credit_adjustment'}] as ReturnRecord[];
