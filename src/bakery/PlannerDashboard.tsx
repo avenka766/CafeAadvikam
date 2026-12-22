@@ -1,4 +1,4 @@
-import { categoryOf, useDispatchCategories } from '@/bakery/dispatchCategories';
+import { useDispatchCategories } from '@/bakery/dispatchCategories';
 import {invoiceReturnItems} from './dispatchRevisionValidation';
 import {businessDate, businessDateTime} from '@/lib/businessDate';
 import { useBakeryItemsStore } from './bakeryItemsStore';
@@ -5177,7 +5177,7 @@ function PackingDispatchSummaryPanel({ onExportDataChange }: {
 // Admin's Dispatch Details tab (listDispatchInvoices + bakery_walkin_bills +
 // hosur_bills payment status) so the two views never drift apart.
 type InvoiceBucket = 'TO' | 'SALES' | 'Cake';
-const INVOICE_BUCKET_LABEL: Record<InvoiceBucket, string> = { TO: 'TO — SNB & VRSNB', SALES: 'SALES — Hosur & Sales', Cake: 'Cake' };
+const INVOICE_BUCKET_LABEL: Record<InvoiceBucket, string> = { TO: 'TO — SNB & VRSNB', SALES: 'SALES — Hosur & Sales', Cake: 'Cakes' };
 const INVOICE_BUCKET_TONE: Record<InvoiceBucket, string> = {
   TO: 'bg-blue-50 text-blue-700 ring-blue-200',
   SALES: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
@@ -5185,7 +5185,7 @@ const INVOICE_BUCKET_TONE: Record<InvoiceBucket, string> = {
 };
 function invoiceBucketFor(scope: string): InvoiceBucket {
   if (scope === 'SNB' || scope === 'VRSNB') return 'TO';
-  if (scope === 'Cake') return 'TO';
+  if (scope === 'Cake') return 'Cake';
   return 'SALES'; // Hosur (dispatch invoices) + Sales (walk-in bills)
 }
 interface AllInvoiceRow {
@@ -5452,6 +5452,7 @@ function PlannerAllInvoicesTab({ active }: { active: boolean }) {
         rows: [
           { group: 'TO — SNB & VRSNB', count: totalsByBucket.TO.count, value: totalsByBucket.TO.value },
           { group: 'SALES — Hosur & Sales', count: totalsByBucket.SALES.count, value: totalsByBucket.SALES.value },
+          { group: 'Cakes', count: totalsByBucket.Cake.count, value: totalsByBucket.Cake.value },
           { group: 'Grand Total', count: grandCount, value: grandTotal },
         ],
       },
@@ -5470,6 +5471,7 @@ function PlannerAllInvoicesTab({ active }: { active: boolean }) {
         { label: 'Total Value', value: pdfMoney(grandTotal) },
         { label: 'TO (SNB/VRSNB)', value: pdfMoney(totalsByBucket.TO.value) },
         { label: 'SALES (Hosur/Sales)', value: pdfMoney(totalsByBucket.SALES.value) },
+        { label: 'Cakes', value: pdfMoney(totalsByBucket.Cake.value) },
       ],
       sections: [
         {
@@ -5506,10 +5508,10 @@ function PlannerAllInvoicesTab({ active }: { active: boolean }) {
             className={cn('inline-flex items-center gap-2 rounded-2xl border px-3 py-2 text-xs font-black', selectedParties.size > 0 ? 'border-teal-700 bg-teal-700 text-white' : 'border-border bg-card text-muted-foreground')}>
             <Filter className="size-3.5" /> Filters{selectedParties.size > 0 ? ` (${selectedParties.size})` : ''}
           </button>
-          <button onClick={() => void exportExcel()} className="inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-3 py-2 text-xs font-black text-white">
+          <button disabled={!categories.ready || loading} onClick={() => void exportExcel()} className="inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-3 py-2 text-xs font-black text-white">
             <FileSpreadsheet className="size-3.5" /> Excel
           </button>
-          <button onClick={() => void exportPdf()} className="inline-flex items-center gap-2 rounded-2xl bg-slate-950 px-3 py-2 text-xs font-black text-white">
+          <button disabled={!categories.ready || loading} onClick={() => void exportPdf()} className="inline-flex items-center gap-2 rounded-2xl bg-slate-950 px-3 py-2 text-xs font-black text-white">
             <FileDown className="size-3.5" /> PDF
           </button>
         </div>
@@ -5545,10 +5547,11 @@ function PlannerAllInvoicesTab({ active }: { active: boolean }) {
         <StatCard label="Total Invoices" value={formatCurrency(grandTotal)} icon={<IndianRupee className="size-5" />} tone="slate" helper={`${grandCount} invoices`} />
         <StatCard label="TO — SNB & VRSNB" value={formatCurrency(totalsByBucket.TO.value)} icon={<Truck className="size-5" />} tone="blue" helper={`${totalsByBucket.TO.count} invoices`} />
         <StatCard label="SALES — Hosur & Sales" value={formatCurrency(totalsByBucket.SALES.value)} icon={<Receipt className="size-5" />} tone="emerald" helper={`${totalsByBucket.SALES.count} invoices`} />
+        <StatCard label="Cakes" value={formatCurrency(totalsByBucket.Cake.value)} icon={<Truck className="size-5" />} tone="blue" helper={`${totalsByBucket.Cake.count} invoices`} />
       </div>
 
       <div className="flex flex-wrap items-center gap-2 rounded-3xl border border-border bg-card p-3 shadow-sm">
-        {(['All', 'TO', 'SALES'] as const).map(b => (
+        {(['All', 'TO', 'SALES', 'Cake'] as const).map(b => (
           <button key={b} onClick={() => setBucketFilter(b)}
             className={cn('rounded-full border px-3 py-1.5 text-xs font-black transition', bucketFilter === b ? 'border-slate-950 bg-slate-950 text-white' : 'border-border bg-card text-muted-foreground hover:bg-muted')}>
             {b === 'All' ? 'All' : INVOICE_BUCKET_LABEL[b]}
@@ -5592,7 +5595,7 @@ function PlannerAllInvoicesTab({ active }: { active: boolean }) {
                   <td className="p-3 text-muted-foreground">{allInvoicesFmtDate(r.date)} · {allInvoicesFmtTime(r.date)}</td>
                   <td className="p-3"><span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] font-black uppercase ring-1', INVOICE_BUCKET_TONE[r.bucket])}>{r.scopeLabel}</span></td>
                   <td className="p-3 text-foreground">{r.party}</td>
-                  <td className="p-3 text-right tabular-nums text-muted-foreground">{r.itemCount}<div className="text-xs">{categories.category || [...new Set(r.printRecord.items.map(i=>categoryOf(i.itemName)))].join(', ')}</div></td>
+                  <td className="p-3 text-right tabular-nums text-muted-foreground">{r.itemCount}<div className="text-xs">{categories.category || [...new Set(r.printRecord.items.map(i=>categories.categoryOf(i.itemName,r.scopeLabel)))].join(', ')}</div></td>
                   <td className="p-3 text-right font-black text-foreground">{formatCurrency(r.total)}</td>
                   <td className="p-3 text-muted-foreground">{allInvoicesPaymodeFor(r)}</td>
                   <td className="p-3"><span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] font-black uppercase ring-1', allInvoicesStatusDisplay(r).tone)}>{allInvoicesStatusDisplay(r).label}</span></td>
