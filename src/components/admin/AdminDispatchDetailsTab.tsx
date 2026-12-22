@@ -1,4 +1,4 @@
-import { categoryOf, useDispatchCategories } from '@/bakery/dispatchCategories';
+import { useDispatchCategories } from '@/bakery/dispatchCategories';
 // src/components/admin/AdminDispatchDetailsTab.tsx
 // FEATURE (2026-09-03): "Create a new tab called Dispatch details — they
 // should clearly see all the details of the planner dispatch details, they
@@ -285,9 +285,9 @@ export default function AdminDispatchDetailsTab() {
     const XLSX = await import('@/lib/exportAdminReport');
     const sheetFor = (bucket: Bucket) => {
       const bucketRows = filteredRows.filter(r => r.bucket === bucket);
-      const itemRows = bucketRows.flatMap(r => r.record.items.filter(i=>!categories.category || categoryOf(i.itemName)===categories.category).map(i => ({
+      const itemRows = bucketRows.flatMap(r => r.record.items.filter(i=>!categories.category || categories.categoryOf(i.itemName,r.scopeLabel)===categories.category).map(i => ({
         invoiceNo: r.invoiceNo, source: r.scopeLabel, party: r.party, date: fmtDateTime(r.date),
-        category:categoryOf(i.itemName), itemName: i.itemName, unit: i.unit, quantity: i.quantity, unitPrice: i.unitPrice, lineTotal: i.lineTotal,
+        category:categories.categoryOf(i.itemName,r.scopeLabel), itemName: i.itemName, unit: i.unit, quantity: i.quantity, unitPrice: i.unitPrice, lineTotal: i.lineTotal,
         invoiceTotal: r.total, dispatchedBy: r.dispatchedBy, status: statusLabelForExport(r),
       })));
       return {
@@ -397,10 +397,10 @@ export default function AdminDispatchDetailsTab() {
           ))}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button onClick={() => void exportExcel()} className="inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-3 py-2 text-xs font-black text-white">
+          <button disabled={!categories.ready || loading} onClick={() => void exportExcel()} className="inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-3 py-2 text-xs font-black text-white">
             <FileSpreadsheet className="size-3.5" /> Excel
           </button>
-          <button onClick={() => void exportPdf()} className="inline-flex items-center gap-2 rounded-2xl bg-slate-950 px-3 py-2 text-xs font-black text-white">
+          <button disabled={!categories.ready || loading} onClick={() => void exportPdf()} className="inline-flex items-center gap-2 rounded-2xl bg-slate-950 px-3 py-2 text-xs font-black text-white">
             <FileDown className="size-3.5" /> PDF
           </button>
         </div>
@@ -471,7 +471,7 @@ export default function AdminDispatchDetailsTab() {
                       <td className="p-3 text-slate-500">{fmtTime(r.date)}</td>
                       <td className="p-3"><span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] font-black uppercase ring-1', BUCKET_TONE[r.bucket])}>{r.scopeLabel}</span></td>
                       <td className="p-3 text-slate-700">{r.party}</td>
-                      <td className="p-3 text-right tabular-nums text-slate-500">{r.itemCount}<div className="text-xs">{categories.category || [...new Set(r.record.items.map(i=>categoryOf(i.itemName)))].join(', ')}</div></td>
+                      <td className="p-3 text-right tabular-nums text-slate-500">{r.itemCount}<div className="text-xs">{categories.category || [...new Set(r.record.items.map(i=>categories.categoryOf(i.itemName,r.scopeLabel)))].join(', ')}</div></td>
                       <td className="p-3 text-right font-black text-slate-900">{formatCurrency(r.total)}</td>
                       <td className="p-3 text-slate-500">{r.dispatchedBy}</td>
                       <td className="p-3">
@@ -529,12 +529,12 @@ export default function AdminDispatchDetailsTab() {
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-200">
-                              {(r.record.originalItems ?? r.record.items).filter(i=>!categories.category||categoryOf(i.itemName)===categories.category).map((i, idx) => {
+                              {(r.record.originalItems ?? r.record.items).filter(i=>!categories.category||categories.categoryOf(i.itemName,r.scopeLabel)===categories.category).map((i, idx) => {
                                 const netItem = r.record.items.find(n => n.itemName.trim().toLowerCase() === i.itemName.trim().toLowerCase() && n.unit === i.unit);
                                 const returnedQty = r.record.returnLog.reduce((s, entry) => s + entry.items.filter(it => it.itemName.trim().toLowerCase() === i.itemName.trim().toLowerCase() && it.unit === i.unit).reduce((s2, it) => s2 + it.qty, 0), 0);
                                 return (
                                   <tr key={idx}>
-                                    <td className="py-1.5 font-semibold text-slate-700">{i.itemName} · {categoryOf(i.itemName)}{i.isExtra && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[9px] font-black text-amber-700">EXTRA</span>}</td>
+                                    <td className="py-1.5 font-semibold text-slate-700">{i.itemName} &middot; {categories.categoryOf(i.itemName,r.scopeLabel)}{i.isExtra && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[9px] font-black text-amber-700">EXTRA</span>}</td>
                                     {r.record.returnLog.length > 0 ? (
                                       <>
                                         <td className="py-1.5 text-right tabular-nums">{i.quantity}</td>
