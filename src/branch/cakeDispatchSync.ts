@@ -1,3 +1,4 @@
+import {snbCakeTotal} from './cakePricing';
 import { supabase } from '@/lib/supabase';
 import type { Branch } from './types';
 
@@ -30,6 +31,9 @@ type AdvancePayload = {
   items?: AdvanceLine[];
   cakeKg?: string;
   cakeTypeId?: string;
+  baseRate?:number;
+  designType?:import('./cakePricing').CakeDesignType;
+  drawingCharge?:number; photoCharge?:number; topperCharge?:number; toyCharges?:number;
   originalCakeKg?: string;
   orderValue: number;
   originalOrderValue?: number;
@@ -136,7 +140,7 @@ export async function ensureCakeDispatchIncoming(order: CakeDispatchSource, acto
   const placedQty = quantity(advance.originalCakeKg) || quantity(firstLine.quantity) || quantity(advance.cakeKg);
   const placedValue = quantity(advance.originalOrderValue) || quantity(firstLine.lineTotal) || quantity(advance.orderValue);
   const rate = quantity(firstLine.price) || (placedQty > 0 ? placedValue / placedQty : 0);
-  const orderValue = Math.round(rate * dispatchedQty * 100) / 100;
+  const orderValue = snbCakeTotal(advance,dispatchedQty) ?? Math.round(rate * dispatchedQty * 100) / 100;
   const history = advance.storeStatusHistory || [];
   const nextPayload: AdvancePayload = {
     ...advance,

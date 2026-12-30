@@ -1,3 +1,5 @@
+import {financialLineTotal} from '@/lib/financialRounding';
+import {smallCakeFee} from './birthdayPricing';
 export type CakeCreamType = 'Butter Cream' | 'Fresh Cream';
 export type CakeDesignType = 'Normal' | 'Custom 20%' | 'Custom 25%';
 
@@ -96,6 +98,7 @@ export function findCakeType(cakeTypeId: string) {
 }
 
 export function calculateCakePrice(input: {
+  branch?:string;
   cakeTypeId: string;
   weightKg: number;
   design: CakeDesignType;
@@ -105,10 +108,11 @@ export function calculateCakePrice(input: {
   const cakeType = findCakeType(input.cakeTypeId);
   const weightKg = Number(input.weightKg || 0);
   const baseAmount = cakeType
-    ? Math.abs(weightKg - 0.5) < 0.0001 && cakeType.halfKg != null
+    ? input.branch !== 'SNB' && Math.abs(weightKg - 0.5) < 0.0001 && cakeType.halfKg != null
       ? cakeType.halfKg
-      : cakeType.perKg * weightKg
+      : input.branch === 'SNB' ? financialLineTotal(Math.max(0,weightKg),cakeType.perKg) : cakeType.perKg * weightKg
     : 0;
+  const birthdayFee = cakeType && input.branch === 'SNB' ? smallCakeFee(weightKg) : 0;
   const designPercent = input.design === 'Custom 20%' ? 20 : input.design === 'Custom 25%' ? 25 : 0;
   const designCharge = baseAmount * (designPercent / 100);
   const drawingCharge = input.drawingWork ? CAKE_DRAWING_CHARGE : 0;
@@ -116,11 +120,12 @@ export function calculateCakePrice(input: {
   // Rounded to the nearest whole rupee (not paise) - matches the final-billing
   // rounding convention (ClosingConfirmModal's finalTotal) so the amount shown
   // when the order is created never disagrees with what billing later shows.
-  const total = Math.round(baseAmount + designCharge + drawingCharge + photoCharge);
+  const total = Math.round(baseAmount + birthdayFee + designCharge + drawingCharge + photoCharge);
   return {
     cakeType,
     baseRate: cakeType?.perKg ?? 0,
     halfKgRate: cakeType?.halfKg,
+    birthdayFee,
     baseAmount,
     designPercent,
     designCharge,
@@ -128,4 +133,15 @@ export function calculateCakePrice(input: {
     photoCharge,
     total,
   };
+}
+
+export function snbCakeTotal(order:{
+  branch:string; cakeTypeId?:string; baseRate?:number; designType?:CakeDesignType;
+  drawingCharge?:number; photoCharge?:number; topperCharge?:number; toyCharges?:number;
+},kg:number) {
+  if (order.branch!=='SNB' || !order.cakeTypeId || !findCakeType(order.cakeTypeId) || order.baseRate==null) return undefined;
+  const design = order.designType==='Custom 20%' ? 20 : order.designType==='Custom 25%' ? 25 : 0;
+  const base = financialLineTotal(Math.max(0,kg),order.baseRate);
+  return Math.round(base + base*(design/100) + smallCakeFee(kg) + (order.drawingCharge||0)
+    + (order.photoCharge||0) + (order.topperCharge||0) + (order.toyCharges||0));
 }

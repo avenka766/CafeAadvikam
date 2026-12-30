@@ -1,3 +1,4 @@
+import {snbCakeTotal} from './cakePricing';
 import {saveBranchReturn} from './returnRequest';
 import {shareInFlightRead} from '@/lib/shareInFlightRead';
 import {isElectronApp} from '@/lib/platform';
@@ -33,6 +34,8 @@ type StoreOrderStatus =
   | "Delivered";
 
 export interface BranchBillItem {
+  birthdayRate?: number;
+  birthdayFee?: number;
   barcode?: number;
   itemName: string;
   quantity: number;
@@ -2434,7 +2437,7 @@ export const useBranchOpsStore = create<BranchOpsState>()(
             return {};
           }
           const rate = firstLine?.price || (placedQty > 0 ? placedOrderValue / placedQty : prev.orderValue);
-          const newOrderValue = Math.round(rate * dispatchedQty * 100) / 100;
+          const newOrderValue = snbCakeTotal(prev,dispatchedQty) ?? Math.round(rate * dispatchedQty * 100) / 100;
           const newBalance = Math.round((newOrderValue - (prev.advanceAmount || 0)) * 100) / 100;
           const next: CakeAdvanceOrder = {
             ...prev,
