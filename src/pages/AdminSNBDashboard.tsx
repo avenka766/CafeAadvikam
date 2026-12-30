@@ -3418,8 +3418,15 @@ function CreditTab({ userName, fromDate, toDate }: { userName: string; fromDate:
       setCreditRefreshing(false);
     }
   };
+  const [discountParty, setDiscountParty] = useState("");
+  const discountQuery = discountParty.trim().replace(/\s+/g, " ").toLowerCase();
+  const discountBills = discountQuery
+    ? pending.filter(credit => credit.customerName?.trim() && partyKey(credit).includes(discountQuery))
+    : pending;
+  const discountNames = new Map(pending.filter(credit => credit.customerName?.trim())
+    .map(credit => [partyKey(credit), credit.customerName.trim()] as const));
   const [selectedId, setSelectedId] = useState("");
-  const selected = pending.find((credit) => credit.id === selectedId);
+  const selected = discountBills.find((credit) => credit.id === selectedId);
   const [creditSortField, setCreditSortField] = useState<
     "billNo" | "createdAt" | "settledAt" | "customerName" | "customerPhone" | "subtotal" | "amountPaid" | "creditAmount" | "dueDate" | "status"
   >("createdAt");
@@ -3565,11 +3572,12 @@ function CreditTab({ userName, fromDate, toDate }: { userName: string; fromDate:
   };
 
   useEffect(() => {
-    if (selectedId && !pending.some((credit) => credit.id === selectedId)) {
+    if (selectedId && !selected) {
+      setDiscountReason("");
       setSelectedId("");
       setDiscountAmount("");
     }
-  }, [pending, selectedId]);
+  }, [selected, selectedId]);
 
   const applyDiscount = async () => {
     const value = Number(discountAmount);
@@ -3627,19 +3635,38 @@ function CreditTab({ userName, fromDate, toDate }: { userName: string; fromDate:
       <div className="grid gap-4 xl:grid-cols-[360px_minmax(0,1fr)]">
         <Panel title="Give Credit Discount" icon={<WalletCards className="size-4" />}>
           <div className="space-y-3">
+            <Field label="Find Party">
+              <input type="search" aria-label="Find Party for credit discount" className={inputCls}
+                placeholder="Search party name" list="discount-party-names" autoComplete="off"
+                disabled={applyingDiscount} value={discountParty}
+                onChange={event => {
+                  setDiscountParty(event.target.value);
+                  setSelectedId("");
+                  setDiscountAmount("");
+                  setDiscountReason("");
+                  setDiscountMessage("");
+                }} />
+              <datalist id="discount-party-names">
+                {[...discountNames].sort((a,b) => a[1].localeCompare(b[1])).map(([key,name]) =>
+                  <option key={key} value={name} />)}
+              </datalist>
+            </Field>
             <Field label="Pending Credit Bill">
               <select
                 className={inputCls}
+                aria-label="Pending Credit Bill"
+                disabled={applyingDiscount || !discountBills.length}
                 value={selectedId}
                 onChange={(e) => {
-                  const credit = pending.find((row) => row.id === e.target.value);
+                  setDiscountReason("");
+                  const credit = discountBills.find((row) => row.id === e.target.value);
                   setSelectedId(e.target.value);
                   setDiscountAmount(credit ? String(credit.creditAmount) : "");
                   setDiscountMessage("");
                 }}
               >
-                <option value="">Select bill</option>
-                {pending.map((credit) => (
+                <option value="">{discountBills.length ? "Select bill" : "No matching pending bills"}</option>
+                {discountBills.map((credit) => (
                   <option key={credit.id} value={credit.id}>
                     {credit.billNo} · {credit.customerName} · Due {money(credit.creditAmount)}
                   </option>
