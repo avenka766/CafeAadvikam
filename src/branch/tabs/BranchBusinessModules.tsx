@@ -1,3 +1,5 @@
+import {birthdayPricing,smallCakeFee} from '../birthdayPricing';
+import {snbCakeTotal} from '../cakePricing';
 import {financialLineTotal} from '@/lib/financialRounding';
 import {saveAdvanceCreation,pendingAdvanceCreation,finishAdvanceCreation} from '@/branch/advanceCreationRequest';
 import {pendingBranchReturn} from '../returnRequest';
@@ -177,11 +179,11 @@ function printAdvanceSalesOrder(payload: {
   const business = payload.branch === 'VRSNB'
     ? { name: 'VRSNB FOODS LLP', lines: ['#109/1C, Hosur main Road, Berigai', 'Soolagiri TK, Krishnagiri DT, Tamilnadu 635105', 'GST NO: 33AAZFV1266C1ZZ | FSSAI NO: 12425011000098'] }
     : { name: 'Sri Nanjundeshwara Bakery', lines: ['404, Bagalur Main Road, Berigai Bus Stand', 'Krishnagiri, Tamil Nadu, Hosur-635105', 'GSTIN: 33AMTPR1760M1ZE'] };
-  const itemRows = payload.items.map((item, idx) => `<tr><td>${idx + 1}</td><td>${escapeHtml(item.itemName)}</td><td class="num">${item.quantity.toFixed(item.unit === 'kg' ? 2 : 0)}</td><td class="num">${Math.round(item.price)}</td><td class="num">${Math.round(item.lineTotal)}</td></tr>`).join('');
+  const itemRows = payload.items.map((item, idx) => `<tr><td>${idx + 1}</td><td>${escapeHtml(item.itemName)}${item.birthdayFee ? "<br/>+ Rs 50 small cake" : ""}</td><td class="num">${item.quantity.toFixed(item.birthdayRate!=null ? 3 : item.unit === 'kg' ? 2 : 0)}</td><td class="num">${Math.round(item.birthdayRate ?? item.price)}</td><td class="num">${Math.round(item.lineTotal)}</td></tr>`).join('');
   const qtyTotal = payload.items.reduce((sum, item) => sum + item.quantity, 0);
   const docTitle = payload.fullyPaid ? 'SALES ORDER SLIP' : 'ADVANCE SALES ORDER';
   const cakeDetailsHtml = payload.cakeDetails ? `<div class="dash"></div><div class="small"><b>Cake:</b> ${escapeHtml(payload.cakeDetails.creamType)} - ${escapeHtml(payload.cakeDetails.cakeType)}<br/><b>Flavor:</b> ${escapeHtml(payload.cakeDetails.flavor)} - <b>Weight:</b> ${payload.cakeDetails.weightKg} kg - <b>Shape:</b> ${escapeHtml(payload.cakeDetails.shape)}<br/><b>Design:</b> ${escapeHtml(payload.cakeDetails.design)}${payload.cakeDetails.messageOnCake ? `<br/><b>Message:</b> ${escapeHtml(payload.cakeDetails.messageOnCake)}` : ''}</div>` : '';
-  const cakePriceHtml = payload.cakeDetails ? `<div class="dash"></div><div class="row"><span>Base (${payload.cakeDetails.weightKg === 0.5 ? '0.5 kg special rate' : `Rs ${Math.round(payload.cakeDetails.baseRate)}/kg`}):</span><span>Rs ${Math.round(payload.cakeDetails.baseAmount)}</span></div>${payload.cakeDetails.designCharge > 0 ? `<div class="row"><span>${escapeHtml(payload.cakeDetails.design)}:</span><span>+Rs ${Math.round(payload.cakeDetails.designCharge)}</span></div>` : ''}${payload.cakeDetails.drawingCharge > 0 ? `<div class="row"><span>Drawing/design work:</span><span>+Rs ${Math.round(payload.cakeDetails.drawingCharge)}</span></div>` : ''}${payload.cakeDetails.photoCharge > 0 ? `<div class="row"><span>Photo work:</span><span>+Rs ${Math.round(payload.cakeDetails.photoCharge)}</span></div>` : ''}${(payload.cakeDetails.topperCharge || 0) > 0 ? `<div class="row"><span>Cake Topper Charge:</span><span>+Rs ${Math.round(payload.cakeDetails.topperCharge || 0)}</span></div>` : ''}${(payload.cakeDetails.toyCharges || 0) > 0 ? `<div class="row"><span>Toy Charges:</span><span>+Rs ${Math.round(payload.cakeDetails.toyCharges || 0)}</span></div>` : ''}` : '';
+  const cakePriceHtml = payload.cakeDetails ? `<div class="dash"></div><div class="row"><span>Base (${payload.branch!=='SNB' && payload.cakeDetails.weightKg === 0.5 ? '0.5 kg special rate' : `Rs ${Math.round(payload.cakeDetails.baseRate)}/kg`}):</span><span>Rs ${Math.round(payload.cakeDetails.baseAmount)}</span></div>${payload.branch==='SNB' && smallCakeFee(payload.cakeDetails.weightKg) ? '<div class="row"><span>Small cake (up to 600 g)</span><span>Rs 50</span></div>' : ''}${payload.cakeDetails.designCharge > 0 ? `<div class="row"><span>${escapeHtml(payload.cakeDetails.design)}:</span><span>+Rs ${Math.round(payload.cakeDetails.designCharge)}</span></div>` : ''}${payload.cakeDetails.drawingCharge > 0 ? `<div class="row"><span>Drawing/design work:</span><span>+Rs ${Math.round(payload.cakeDetails.drawingCharge)}</span></div>` : ''}${payload.cakeDetails.photoCharge > 0 ? `<div class="row"><span>Photo work:</span><span>+Rs ${Math.round(payload.cakeDetails.photoCharge)}</span></div>` : ''}${(payload.cakeDetails.topperCharge || 0) > 0 ? `<div class="row"><span>Cake Topper Charge:</span><span>+Rs ${Math.round(payload.cakeDetails.topperCharge || 0)}</span></div>` : ''}${(payload.cakeDetails.toyCharges || 0) > 0 ? `<div class="row"><span>Toy Charges:</span><span>+Rs ${Math.round(payload.cakeDetails.toyCharges || 0)}</span></div>` : ''}` : '';
   const html = `<!doctype html><html><head><title>${escapeHtml(payload.orderNo)}</title><style>@page{size:80mm auto;margin:3mm}body{font-family:Arial,sans-serif;font-size:11px;color:#111}.c{text-align:center}.brand{font-size:20px;font-weight:900}.small{font-size:10px}.doc{font-size:14px;font-weight:900;margin:8px 0}.row{display:flex;justify-content:space-between;gap:8px}.dash{border-top:1px solid #111;margin:5px 0}table{width:100%;border-collapse:collapse}th{border-top:1px solid #111;border-bottom:1px solid #111;font-size:11px;text-align:left;padding:3px 2px}td{padding:3px 2px;vertical-align:top}.num{text-align:right}.total-row td{border-top:1px solid #111;font-weight:900}.net{border-top:1px solid #111;border-bottom:1px solid #111;font-size:14px;font-weight:900;margin-top:4px;padding:4px 0;display:flex;justify-content:space-between}.stamp{border:2px solid #111;padding:4px 8px;text-align:center;font-weight:900;font-size:13px;margin:4px 0}.footer{margin-top:10px;text-align:center;font-size:13px;font-weight:800}</style></head><body><div class="c brand">${business.name}</div><div class="c small">${business.lines.join('<br/>')}</div><div class="c doc">${docTitle}</div>${payload.fullyPaid ? '<div class="stamp">PAID IN FULL</div>' : ''}<div class="dash"></div><div class="row"><span>Order No: ${escapeHtml(payload.orderNo)}</span><span>Date: ${now.toLocaleDateString('en-GB')}</span></div>${payload.slipNumber ? `<div class="row"><span>Slip No:</span><span>${escapeHtml(payload.slipNumber)}</span></div>` : ''}<div class="row"><span>Customer: ${escapeHtml(payload.customerName)}</span><span>${escapeHtml(payload.mobile)}</span></div><div class="row"><span>Delivery: ${escapeHtml(payload.deliveryDate)} ${escapeHtml(payload.deliveryTime || '')}</span></div>${cakeDetailsHtml}<div class="dash"></div><table><thead><tr><th>Sn</th><th>Item Name</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amt</th></tr></thead><tbody>${itemRows}<tr class="total-row"><td></td><td>Total Qty: ${qtyTotal.toFixed(0)}</td><td></td><td class="num">Sub Total</td><td class="num">&#x20B9;${Math.round(payload.orderValue)}</td></tr></tbody></table>${cakePriceHtml}<div class="net"><span>Grand Total</span><span>&#x20B9;${Math.round(payload.orderValue)}</span></div><div class="row"><span>Advance Paid:</span><span>&#x20B9;${Math.round(payload.advanceAmount)} (${payload.paymentMode.toUpperCase()})</span></div>${!payload.fullyPaid ? `<div class="row"><span>Balance Due:</span><span>&#x20B9;${Math.round(payload.balanceAmount)}</span></div>` : ''}<div class="dash"></div><div class="c small">${payload.branch === 'SNB' ? 'Salesperson' : 'Cashier'}: ${escapeHtml(payload.staffName)}</div><div class="footer">Thank You &amp; Visit Again...!!!</div><script>window.onload=()=>window.print()</script></body></html>`;
   const win = window.open('', '_blank', 'width=420,height=680');
   if (win) { win.document.write(html); win.document.close(); }
@@ -570,12 +572,13 @@ export function AdvanceCakeOrdersTab({ branch, branchStock, source = 'branch', c
   const cakeTypeOptions = useMemo(() => cakeTypesFor(cake.creamType), [cake.creamType]);
   const selectedCakeType = useMemo(() => findCakeType(cake.cakeTypeId), [cake.cakeTypeId]);
   const cakePrice = useMemo(() => calculateCakePrice({
+    branch,
     cakeTypeId: cake.cakeTypeId,
     weightKg: Number(cake.cakeKg || 0),
     design: cake.designType,
     drawingWork: cake.drawingWork,
     photoWork: cake.photoWork,
-  }), [cake.cakeKg, cake.cakeTypeId, cake.designType, cake.drawingWork, cake.photoWork]);
+  }), [branch, cake.cakeKg, cake.cakeTypeId, cake.designType, cake.drawingWork, cake.photoWork]);
   // Cake Topper Charge and Toy Charges are free-form, cashier-entered flat
   // fees (e.g. a plastic topper or toy add-on the customer brings/orders) -
   // unlike drawing/photo work they have no fixed catalog price, so they're
@@ -600,8 +603,9 @@ export function AdvanceCakeOrdersTab({ branch, branchStock, source = 'branch', c
     const unit: 'pcs' | 'kg' = item.uom === 'Kgs' ? 'kg' : 'pcs';
     // AUDIT FIX (2026-09-02): pcs items must stay whole numbers — this had
     // no unit-aware rounding, the same recurring gap fixed elsewhere.
-    const qty = unit === 'pcs' ? Math.round(rawQty) : rawQty;
-    const line: BranchBillItem = { barcode:item.barcode, itemName:item.name, quantity:qty, unit, price:item.price, tax:0, discount:0, lineTotal:qty * item.price };
+    const qty = unit === 'pcs' ? Math.round(rawQty) : Number(rawQty.toFixed(3));
+    if (!(qty>0)) return;
+    const line: BranchBillItem = { barcode:item.barcode, itemName:item.name, quantity:qty, unit, price:item.price, tax:0, discount:0, lineTotal:qty * item.price, ...birthdayPricing(branch,item,qty) };
     setStoreLines((lines)=>[...lines, line]);
     setStorePick((f)=>({...f, quantity:'1'}));
     setError('');
@@ -955,7 +959,7 @@ export function AdvanceCakeOrdersTab({ branch, branchStock, source = 'branch', c
       const rate = closingQty.rate || (orderLines[0].price > 0 ? orderLines[0].price : orderLines[0].quantity > 0 ? orderLines[0].lineTotal / orderLines[0].quantity : orderLines[0].price);
       const scaledAmount = scaledCakeOrderLineTotal(o, closingOverrides.quantity, rate);
       const newLineTotal = Math.round((scaledAmount - discountAmount) * 100) / 100;
-      orderLines = [{ ...orderLines[0], quantity: closingOverrides.quantity, discount: discountAmount, lineTotal: newLineTotal }];
+      orderLines = [{ ...orderLines[0], quantity: closingOverrides.quantity, ...revisedRate(o,closingOverrides.quantity,scaledAmount), discount: discountAmount, lineTotal: newLineTotal }];
       orderTotal = Math.round((newLineTotal + additionalCharges) * 100) / 100;
     } else if (closingOverrides) {
       orderTotal = Math.round((o.orderValue - discountAmount + additionalCharges) * 100) / 100;
@@ -1198,7 +1202,7 @@ export function AdvanceCakeOrdersTab({ branch, branchStock, source = 'branch', c
           {branch === 'SNB' && <p className="text-xs text-slate-600">Stock stays available for sale when you book an advance order. The final bill checks and deducts stock.</p>}
           <div className="grid grid-cols-[1fr_110px] gap-2"><Field label="Item"><Select value={storePick.itemName} onChange={(e)=>setStorePick({...storePick,itemName:e.target.value})}>{items.map((i)=><option key={i.name}>{i.name}</option>)}</Select></Field><Field label="Qty"><Input type="number" min="0" value={storePick.quantity} onChange={(e)=>setStorePick({...storePick,quantity:e.target.value})}/></Field></div>
           <SoftButton onClick={addStoreLine}><Plus className="size-4"/>Add Item</SoftButton>
-          <div className="max-h-52 space-y-2 overflow-y-auto rounded-2xl bg-slate-50 p-2">{storeLines.length === 0 ? <p className="p-3 text-sm font-bold text-slate-500">No items selected.</p> : storeLines.map((line, idx)=>{ const avail = stockQty(branchStock, line.itemName, line.barcode); return <div key={`${line.itemName}-${idx}`} className="flex items-center justify-between gap-2 rounded-xl bg-white p-3 text-sm font-bold"><span>{line.itemName} - {line.quantity} {line.unit}{avail < line.quantity && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-700">Low stock ({avail} in stock)</span>}</span><span>{money(line.lineTotal)}</span><button data-delete-confirmation="Are you sure you want to delete or remove this item? Choose Cancel to keep it." onClick={()=>removeStoreLine(idx)} className="rounded-lg bg-red-50 p-2 text-red-600"><XCircle className="size-4"/></button></div>; })}</div>
+          <div className="max-h-52 space-y-2 overflow-y-auto rounded-2xl bg-slate-50 p-2">{storeLines.length === 0 ? <p className="p-3 text-sm font-bold text-slate-500">No items selected.</p> : storeLines.map((line, idx)=>{ const avail = stockQty(branchStock, line.itemName, line.barcode); return <div key={`${line.itemName}-${idx}`} className="flex items-center justify-between gap-2 rounded-xl bg-white p-3 text-sm font-bold"><span>{line.itemName} - {line.quantity} {line.unit}{line.birthdayFee ? " (+Rs 50 small cake)" : null}{avail < line.quantity && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-700">Low stock ({avail} in stock)</span>}</span><span>{money(line.lineTotal)}</span><button data-delete-confirmation="Are you sure you want to delete or remove this item? Choose Cancel to keep it." onClick={()=>removeStoreLine(idx)} className="rounded-lg bg-red-50 p-2 text-red-600"><XCircle className="size-4"/></button></div>; })}</div>
           <div className="rounded-2xl bg-emerald-50 p-3 font-black text-emerald-800">Order Value: {money(storeValue)}</div>
           {/* Fully Paid toggle */}
           <div className="flex items-center gap-3 rounded-2xl bg-emerald-50 p-3 ring-1 ring-emerald-100">
@@ -1238,12 +1242,12 @@ export function AdvanceCakeOrdersTab({ branch, branchStock, source = 'branch', c
             </Field>
             <Field label="Cake Type *">
               <Select value={cake.cakeTypeId} onChange={(e)=>setCake({...cake,cakeTypeId:e.target.value,flavor:''})}>
-                {cakeTypeOptions.map((type)=><option key={type.id} value={type.id}>{type.name} - {money(type.perKg)}/kg{type.halfKg ? ` - 0.5kg ${money(type.halfKg)}` : ''}</option>)}
+                {cakeTypeOptions.map((type)=><option key={type.id} value={type.id}>{type.name} - {money(type.perKg)}/kg{branch==='SNB' ? ' (+Rs 50 up to 600 g)' : type.halfKg ? ` - 0.5kg ${money(type.halfKg)}` : ''}</option>)}
               </Select>
             </Field>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Cake Weight (KG) *"><Input type="number" min="0.5" step="0.25" value={cake.cakeKg} onChange={(e)=>setCake({...cake,cakeKg:e.target.value})} placeholder="0.5"/></Field>
+            <Field label="Cake Weight (KG) *"><Input type="number" min={branch==='SNB'?'0.001':'0.5'} step={branch==='SNB'?'0.001':'0.25'} value={cake.cakeKg} onChange={(e)=>setCake({...cake,cakeKg:e.target.value})} placeholder="0.5"/></Field>
             <Field label="Shape *"><Input value={cake.shape} onChange={(e)=>setCake({...cake,shape:e.target.value})} placeholder="Round, square..."/></Field>
           </div>
           <Field label="Flavor *">
@@ -1271,8 +1275,9 @@ export function AdvanceCakeOrdersTab({ branch, branchStock, source = 'branch', c
           </div>
           <div className="rounded-2xl bg-emerald-50 p-4 ring-1 ring-emerald-100">
             <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm font-bold text-emerald-900">
-              <span>Rate</span><span className="text-right">{money(cakePrice.baseRate)}{Number(cake.cakeKg) === 0.5 && selectedCakeType?.halfKg ? ' (special 0.5kg)' : '/kg'}</span>
-              <span>Base amount</span><span className="text-right">{money(cakePrice.baseAmount)}</span>
+              <span>Rate</span><span className="text-right">{money(cakePrice.baseRate)}{branch !== 'SNB' && Number(cake.cakeKg) === 0.5 && selectedCakeType?.halfKg ? ' (special 0.5kg)' : '/kg'}</span>
+              {cakePrice.birthdayFee > 0 && <><span>Small cake (up to 600 g)</span><span className="text-right">+{money(cakePrice.birthdayFee)}</span></>}
+                  <span>Base amount</span><span className="text-right">{money(cakePrice.baseAmount)}</span>
               <span>{cake.designType}</span><span className="text-right">{cakePrice.designCharge > 0 ? `+${money(cakePrice.designCharge)}` : money(0)}</span>
               {cakePrice.drawingCharge > 0 && <><span>Drawing/design work</span><span className="text-right">+{money(cakePrice.drawingCharge)}</span></>}
               {cakePrice.photoCharge > 0 && <><span>Photo work</span><span className="text-right">+{money(cakePrice.photoCharge)}</span></>}
@@ -1388,7 +1393,7 @@ export function AdvanceCakeOrdersTab({ branch, branchStock, source = 'branch', c
   )}
   </>;
 }
-function makeLine(item: BranchCatalogItem, qty: number): BranchBillItem { return { barcode: item.barcode, itemName: item.name, quantity: qty, unit: item.uom === 'Kgs' ? 'kg' : 'pcs', price: item.price, tax: 0, discount: 0, lineTotal: qty * item.price }; }
+function makeLine(branch:string,item: BranchCatalogItem, qty: number): BranchBillItem { return { barcode: item.barcode, itemName: item.name, quantity: qty, unit: item.uom === 'Kgs' ? 'kg' : 'pcs', price: item.price, tax: 0, discount: 0, lineTotal: qty * item.price, ...birthdayPricing(branch,item,qty) }; }
 
 type ClosingQuantityInfo = {
   placedQty: number;
@@ -1411,7 +1416,15 @@ type ClosingQuantityInfo = {
 // For orders missing the price breakdown (store/custom orders, or legacy
 // cake orders placed before this fix shipped), fall back to the old
 // whole-rate scaling behaviour, since there's nothing to split out.
+function revisedRate(order:CakeAdvanceOrder, kg:number, amount:number) {
+  if (order.branch!=='SNB' || kg<=0 || (order.items?.[0]?.birthdayRate==null && !order.cakeTypeId)) return {};
+  return {price:amount/kg,birthdayFee:smallCakeFee(kg)};
+}
 function scaledCakeOrderLineTotal(order: CakeAdvanceOrder, weightKg: number, fallbackRate: number): number {
+  const rate = order.items?.[0]?.birthdayRate;
+  if (order.branch==='SNB' && rate!=null) return financialLineTotal(weightKg,rate)+smallCakeFee(weightKg);
+  const snbTotal = snbCakeTotal(order,weightKg);
+  if (snbTotal!=null) return snbTotal;
   if (order.orderType === 'cake' && order.cakeTypeId && order.baseRate != null) {
     const recalced = calculateCakePrice({
       cakeTypeId: order.cakeTypeId,
@@ -1489,7 +1502,7 @@ function AdvanceManageModal({ order, action, onCancel, onConfirm }: {
       cakeKg: String(nextQty), flavor: form.flavor.trim(), shape: form.shape.trim(), creamType: form.creamType as CakeAdvanceOrder['creamType'],
       messageOnCake: form.messageOnCake.trim(), designNotes: form.designNotes.trim(), orderValue,
       balanceAmount: Math.round((orderValue - newAdvanceAmount) * 100) / 100,
-      items: order.items?.map((line, index) => index === 0 ? { ...line, quantity: nextQty, lineTotal: orderValue } : line),
+      items: order.items?.map((line, index) => index === 0 ? { ...line, quantity: nextQty, lineTotal: orderValue, ...revisedRate(order,nextQty,orderValue) } : line),
     } : undefined;
     try {
       const errorMessage = await onConfirm({ reason: form.reason.trim(), password: form.password, refundMode: action === 'cancel' && order.advanceAmount > 0 ? form.refundMode : undefined, details, advanceAmount: advanceChanged ? newAdvanceAmount : undefined, advancePaymentMode: advanceChanged ? form.advancePaymentMode : undefined });
@@ -1513,7 +1526,7 @@ function AdvanceManageModal({ order, action, onCancel, onConfirm }: {
         This order was already sent to store ({new Date(order.sentToStoreAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}). Changes you save here will NOT update the production request already sent — Planner/Store will still work from the original amount. Contact Planner directly to correct the quantity there too.
       </div>
     )}
-    {action === 'edit' && <div className="mt-4 grid gap-3 sm:grid-cols-2"><Field label="Customer"><Input value={form.customerName} onChange={(e) => setForm({ ...form, customerName: e.target.value })} /></Field><Field label="Mobile"><Input value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} /></Field><Field label="Delivery Date"><Input type="date" value={form.deliveryDate} onChange={(e) => setForm({ ...form, deliveryDate: e.target.value })} /></Field><Field label="Delivery Time"><Input type="time" value={form.deliveryTime} onChange={(e) => setForm({ ...form, deliveryTime: e.target.value })} /></Field><Field label="Cake Quantity"><Input type="number" min="0.01" step="0.01" value={form.cakeKg} onChange={(e) => setForm({ ...form, cakeKg: e.target.value })} /></Field><Field label="Flavour"><Input value={form.flavor} onChange={(e) => setForm({ ...form, flavor: e.target.value })} /></Field><Field label="Shape"><Input value={form.shape} onChange={(e) => setForm({ ...form, shape: e.target.value })} /></Field><Field label="Cream"><Select value={form.creamType} onChange={(e) => setForm({ ...form, creamType: e.target.value as typeof form.creamType })}><option>Butter Cream</option><option>Fresh Cream</option></Select></Field><div className="sm:col-span-2"><Field label="Message on Cake"><Input value={form.messageOnCake} onChange={(e) => setForm({ ...form, messageOnCake: e.target.value })} /></Field></div><div className="sm:col-span-2"><Field label="Design Notes"><Textarea value={form.designNotes} onChange={(e) => setForm({ ...form, designNotes: e.target.value })} /></Field></div><Field label="Advance Amount"><Input type="number" min="0" step="0.01" value={form.advanceAmount} onChange={(e) => setForm({ ...form, advanceAmount: e.target.value })} /></Field>{advanceChanged && <Field label={newAdvanceAmount > order.advanceAmount ? 'Collect Extra Advance Via' : 'Refund Difference Via'}><Select value={form.advancePaymentMode} onChange={(e) => setForm({ ...form, advancePaymentMode: e.target.value as typeof form.advancePaymentMode })}><option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option></Select></Field>}<div className="sm:col-span-2 rounded-xl bg-slate-50 p-3 text-sm font-bold"><div className="flex justify-between"><span>Recalculated value</span><span>{money(orderValue)}</span></div><div className="mt-1 flex justify-between text-slate-500"><span>Advance</span><span>{money(order.advanceAmount)}{advanceChanged ? ` -> ${money(newAdvanceAmount)}` : ''}</span></div>{advanceChanged && <div className="mt-1 flex justify-between text-slate-500"><span>{newAdvanceAmount > order.advanceAmount ? 'Additional advance to collect' : 'Refund to customer'}</span><span>{money(Math.abs(newAdvanceAmount - order.advanceAmount))}</span></div>}</div></div>}
+    {action === 'edit' && <div className="mt-4 grid gap-3 sm:grid-cols-2"><Field label="Customer"><Input value={form.customerName} onChange={(e) => setForm({ ...form, customerName: e.target.value })} /></Field><Field label="Mobile"><Input value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} /></Field><Field label="Delivery Date"><Input type="date" value={form.deliveryDate} onChange={(e) => setForm({ ...form, deliveryDate: e.target.value })} /></Field><Field label="Delivery Time"><Input type="time" value={form.deliveryTime} onChange={(e) => setForm({ ...form, deliveryTime: e.target.value })} /></Field><Field label="Cake Quantity"><Input type="number" min="0.01" step="0.001" value={form.cakeKg} onChange={(e) => setForm({ ...form, cakeKg: e.target.value })} /></Field><Field label="Flavour"><Input value={form.flavor} onChange={(e) => setForm({ ...form, flavor: e.target.value })} /></Field><Field label="Shape"><Input value={form.shape} onChange={(e) => setForm({ ...form, shape: e.target.value })} /></Field><Field label="Cream"><Select value={form.creamType} onChange={(e) => setForm({ ...form, creamType: e.target.value as typeof form.creamType })}><option>Butter Cream</option><option>Fresh Cream</option></Select></Field><div className="sm:col-span-2"><Field label="Message on Cake"><Input value={form.messageOnCake} onChange={(e) => setForm({ ...form, messageOnCake: e.target.value })} /></Field></div><div className="sm:col-span-2"><Field label="Design Notes"><Textarea value={form.designNotes} onChange={(e) => setForm({ ...form, designNotes: e.target.value })} /></Field></div><Field label="Advance Amount"><Input type="number" min="0" step="0.01" value={form.advanceAmount} onChange={(e) => setForm({ ...form, advanceAmount: e.target.value })} /></Field>{advanceChanged && <Field label={newAdvanceAmount > order.advanceAmount ? 'Collect Extra Advance Via' : 'Refund Difference Via'}><Select value={form.advancePaymentMode} onChange={(e) => setForm({ ...form, advancePaymentMode: e.target.value as typeof form.advancePaymentMode })}><option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option></Select></Field>}<div className="sm:col-span-2 rounded-xl bg-slate-50 p-3 text-sm font-bold"><div className="flex justify-between"><span>Recalculated value</span><span>{money(orderValue)}</span></div><div className="mt-1 flex justify-between text-slate-500"><span>Advance</span><span>{money(order.advanceAmount)}{advanceChanged ? ` -> ${money(newAdvanceAmount)}` : ''}</span></div>{advanceChanged && <div className="mt-1 flex justify-between text-slate-500"><span>{newAdvanceAmount > order.advanceAmount ? 'Additional advance to collect' : 'Refund to customer'}</span><span>{money(Math.abs(newAdvanceAmount - order.advanceAmount))}</span></div>}</div></div>}
     {action === 'cancel' && order.advanceAmount > 0 && <div className="mt-4"><Field label={`Refund Method (${money(order.advanceAmount)})`}><Select value={form.refundMode} onChange={(e) => setForm({ ...form, refundMode: e.target.value as typeof form.refundMode })}><option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option></Select></Field></div>}
     <div className="mt-4 space-y-3"><Field label={`${action === 'edit' ? 'Edit' : 'Cancellation'} Reason`}><Textarea value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></Field><Field label="Login Password"><Input type="password" autoComplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>{modalError && <p className="rounded-xl bg-red-50 p-3 text-xs font-bold text-red-700">{modalError}</p>}<div className="grid grid-cols-2 gap-2"><SoftButton onClick={onCancel} disabled={saving}>Back</SoftButton><PrimaryButton onClick={() => void submit()} disabled={saving} className={action === 'cancel' ? 'bg-red-600' : ''}>{saving ? <Loader2 className="size-4 animate-spin" /> : action === 'edit' ? <Pencil className="size-4" /> : <XCircle className="size-4" />}{saving ? 'Saving...' : action === 'edit' ? 'Save Changes' : 'Cancel & Refund'}</PrimaryButton></div></div>
   </div></div>;
@@ -1601,7 +1614,7 @@ function ClosingConfirmModal({
             <Input type="number" min="0" step="0.01" value={placedQty} disabled className="opacity-60" />
           </Field>
           <Field label="Received from Packing (editable)">
-            <Input type="number" min="0" step="0.01" value={quantity} disabled={!isSingleLine} onChange={(e) => setQuantity(e.target.value)} />
+            <Input type="number" min="0" step="0.001" value={quantity} disabled={!isSingleLine} onChange={(e) => setQuantity(e.target.value)} />
           </Field>
           {!isSingleLine && <p className="-mt-2 text-[11px] font-bold text-slate-400">This order has multiple items - quantity is fixed; only the discount can be adjusted here.</p>}
           <Field label="Discount Amount">
@@ -1640,7 +1653,7 @@ function ClosingConfirmModal({
           )}
 
           <div className="space-y-1.5 rounded-2xl bg-slate-50 p-3 text-sm font-bold">
-            <div className="flex justify-between"><span className="text-slate-500">Cake Value</span><span className="text-slate-900">{money(totalBillValue)}</span></div>
+            <div className="flex justify-between"><span className="text-slate-500">Cake Value{order.branch==='SNB' && (order.cakeTypeId || order.items?.[0]?.birthdayRate!=null) && smallCakeFee(qtyNum)>0 ? ' (includes Rs 50 small cake fee)' : ''}</span><span className="text-slate-900">{money(totalBillValue)}</span></div>
             <div className="flex justify-between"><span className="text-slate-500">Additional Charges</span><span className="text-slate-900">+ {money(additionalChargesNum)}</span></div>
             <div className="flex justify-between"><span className="text-slate-500">Discount</span><span className="text-red-600">- {money(discountNum)}</span></div>
             <div className="flex justify-between"><span className="text-slate-500">Final Bill Value</span><span className="text-slate-900">{money(finalTotal)}</span></div>
@@ -1678,7 +1691,7 @@ export function QuotationTab({ branch, branchStock, onOpenTab }: ModuleProps) {
   const [mobile, setMobile] = useState('');
   const [salesperson, setSalesperson] = useState(currentUser?.displayName || 'Staff');
   const [lines, setLines] = useState<BranchBillItem[]>([]);
-  const add = () => { const item = items.find((i)=>i.name===itemName); if (!item) return; setLines((l)=>[...l, makeLine(item, Number(qty||1))]); };
+  const add = () => { const item = items.find((i)=>i.name===itemName); if (!item) return; setLines((l)=>[...l, makeLine(branch,item, Number(qty||1))]); };
   const save = () => { if (!customerName || lines.length===0) return; const q = addQuotation({ branch, customerName, mobile, items: lines, total: lines.reduce((s,i)=>s+i.lineTotal,0), salesperson }); printHtml(q.quoteNo, `<div class="stamp">QUOTATION</div><h2>${q.quoteNo}</h2><p>${customerName} ${mobile}</p><table>${lines.map(i=>`<tr><td>${i.itemName}</td><td>${i.quantity}</td><td class="right">Rs ${i.lineTotal}</td></tr>`).join('')}</table><h2>Total: Rs ${q.total}</h2>`); setLines([]); setCustomerName(''); setMobile(''); };
   const convert = (id: string) => { updateQuotationStatus(id, 'Converted', currentUser?.displayName || 'Staff'); onOpenTab?.('bill'); };
   return <div className="branch-split-workspace grid h-full min-h-0 grid-rows-2 gap-2 md:grid-cols-[minmax(320px,40%)_minmax(0,1fr)] md:grid-rows-1"><Section title="Create Quotation" icon={<FileText className="size-5"/>}><div className="space-y-3"><Field label="Customer"><Input value={customerName} onChange={(e)=>setCustomerName(e.target.value)}/></Field><Field label="Mobile"><Input value={mobile} onChange={(e)=>setMobile(e.target.value)}/></Field><Field label="Salesperson"><Input value={salesperson} onChange={(e)=>setSalesperson(e.target.value)}/></Field><div className="grid grid-cols-[1fr_90px] gap-2"><Select value={itemName} onChange={(e)=>setItemName(e.target.value)}>{items.map(i=><option key={i.name}>{i.name}</option>)}</Select><Input type="number" value={qty} onChange={(e)=>setQty(e.target.value)}/></div><SoftButton onClick={add}><Plus className="size-4"/>Add Item</SoftButton><div className="space-y-2">{lines.map((l,i)=><div key={`${l.itemName}-${i}`} className="flex justify-between rounded-xl bg-slate-50 p-3 text-sm font-bold"><span>{l.itemName} x {l.quantity}</span><span>{money(l.lineTotal)}</span></div>)}</div><PrimaryButton onClick={save}><Printer className="size-4"/>Print / Share Quotation</PrimaryButton></div></Section><Section title="Open Quotations" icon={<FileClock className="size-5"/>}><div className="space-y-3">{quotations.filter(q=>q.branch===branch).map(q=><div key={q.id} className="rounded-3xl border p-4"><div className="flex justify-between gap-3"><div><p className="font-black">{q.quoteNo} - {q.customerName}</p><p className="text-sm text-slate-500">{q.items.length} items - {money(q.total)} - {q.status}</p></div><SoftButton onClick={()=>convert(q.id)} disabled={q.status!=='Open'}>Convert to Bill</SoftButton></div>{q.items.some(i=>stockQty(branchStock,i.itemName,i.barcode)<i.quantity) && <p className="mt-2 text-sm font-bold text-amber-600"><AlertTriangle className="inline size-4"/> Stock validation required before billing.</p>}</div>)}</div></Section></div>;

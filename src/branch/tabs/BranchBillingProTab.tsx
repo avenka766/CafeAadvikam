@@ -1,3 +1,4 @@
+import {birthdayPricing} from '../birthdayPricing';
 import {completeBranchCheckout,branchCheckoutRoundOff,type BranchCheckoutCharges} from '../branchCheckoutRequest';
 import {dedupeBranchBills} from '../branchBillIdentity';
 import {findLedgerBillForReprint} from '../ledgerBill';
@@ -223,9 +224,10 @@ function normalizeQtyInput(value: string, unit: 'pcs' | 'kg') {
   return Math.max(1, Math.floor(numeric));
 }
 
-function recalcLine(item: BranchBillItem, qty: number): BranchBillItem {
+function recalcLine(item: BranchBillItem, qty: number, branch:string, catalog?:BillingItem): BranchBillItem {
   const quantity = Number(qty.toFixed(3));
-  const subtotal = roundMoney(item.price * quantity);
+  const pricing = catalog && birthdayPricing(branch,catalog,quantity);
+  const subtotal = pricing?.lineTotal ?? roundMoney(item.price * quantity);
   const tax = roundMoney(subtotal * TAX_RATE);
   // FIX (Bug #6): per-item discount must scale proportionally with quantity.
   // Previously the stored fixed discount amount was applied regardless of qty,
@@ -235,11 +237,12 @@ function recalcLine(item: BranchBillItem, qty: number): BranchBillItem {
   // per-item discounts are added in future, recalcLine will work correctly.
   const originalQty = item.quantity > 0 ? item.quantity : 1;
   const scaledDiscount = (item.discount || 0) * (quantity / originalQty);
-  return { ...item, quantity, tax, lineTotal: subtotal + tax - scaledDiscount };
+  return { ...item, ...pricing, quantity, tax, lineTotal: subtotal + tax - scaledDiscount };
 }
 
-function toBillItem(item: BillingItem, qty: number): BranchBillItem {
-  const subtotal = item.price * qty;
+function toBillItem(item: BillingItem, qty: number, branch:string): BranchBillItem {
+  const pricing = birthdayPricing(branch,item,Number(qty.toFixed(3)));
+  const subtotal = pricing?.lineTotal ?? item.price * qty;
   const tax = subtotal * TAX_RATE;
   return {
     barcode: item.barcode,
@@ -247,6 +250,7 @@ function toBillItem(item: BillingItem, qty: number): BranchBillItem {
     quantity: Number(qty.toFixed(3)),
     unit: unitOf(item),
     price: item.price,
+    ...pricing,
     tax,
     discount: 0,
     lineTotal: subtotal + tax,
@@ -631,8 +635,8 @@ export default function BranchBillingProTab({
         setError(`Available for ${item.name}: ${formatQty(available, unit)}.`);
         return current;
       }
-      if (existing) return current.map((c) => (c.barcode === item.barcode || c.itemName === item.name) ? recalcLine({ ...c, barcode: item.barcode, itemName: item.name, price: item.price }, finalQty) : c);
-      return [toBillItem(item, amount), ...current];
+      if (existing) return current.map((c) => (c.barcode === item.barcode || c.itemName === item.name) ? recalcLine({ ...c, barcode: item.barcode, itemName: item.name, price: item.price }, finalQty, branch, item) : c);
+      return [toBillItem(item, amount, branch), ...current];
     });
     setCartQuantityDrafts((current) => {
       if (!(item.name in current)) return current;
@@ -712,7 +716,7 @@ export default function BranchBillingProTab({
       return;
     }
 
-    setCart((current) => current.map((line) => line.itemName === itemName ? recalcLine(line, nextQty) : line));
+    setCart((current) => current.map((line) => line.itemName === itemName ? recalcLine(line, nextQty, branch, catalogItem) : line));
     clearCartQuantityDraft(itemName);
   };
 
@@ -976,7 +980,7 @@ export default function BranchBillingProTab({
         counterCheck,
         supabase.rpc('canonicalize_branch_sale_items', {
           p_branch: branch,
-          p_items: cart.map(item => ({ barcode: item.barcode, quantity: item.quantity, discount: item.discount || 0, tax: item.tax || 0 })),
+          p_items: cart.map(item => ({ barcode: item.barcode, birthdayRate: item.birthdayRate, quantity: item.quantity, discount: item.discount || 0, tax: item.tax || 0 })),
         }),
       ]);
       if (currentUser?.id) {
@@ -1578,7 +1582,7 @@ export default function BranchBillingProTab({
                       <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_auto_48px_22px] items-center gap-1">
                         <div className="min-w-0 self-center">
                           <p className="truncate text-[11px] font-black leading-tight text-slate-950">{i.itemName}</p>
-                          <p className="truncate text-[9px] font-bold leading-tight text-slate-500">{formatQty(i.quantity, i.unit)} × {money(i.price)}</p>
+                          <p className="truncate text-[9px] font-bold leading-tight text-slate-500">{formatQty(i.quantity, i.unit)} × {money(i.birthdayRate ?? i.price)}{i.birthdayFee ? ` + ${money(i.birthdayFee)} small cake fee` : null}</p>
                         </div>
                         <p className="shrink-0 text-[11px] font-black tabular-nums text-slate-950">{money(i.lineTotal)}</p>
                         <input
@@ -1905,6 +1909,7 @@ export default function BranchBillingProTab({
       {showHold && <Modal onClose={() => setShowHold(false)} title="Recall held bills"><div className="space-y-3">{branchHolds.length===0 ? <p className="rounded-2xl bg-slate-50 p-6 text-center font-bold text-slate-500">No held bills.</p> : branchHolds.map((h)=><div key={h.id} className="flex items-center justify-between gap-3 rounded-2xl border p-4"><div><p className="font-black">{requiresSalesperson ? `Salesperson: ${h.salesperson}` : `Cashier: ${h.salesperson}`}</p><p className="text-sm text-slate-500">{h.items.length} items · {new Date(h.createdAt).toLocaleString('en-IN')}</p></div><button onClick={()=>recallHold(h.id)} className="rounded-xl bg-slate-950 px-4 py-2 text-sm font-black text-white">Recall</button></div>)}</div></Modal>}
       {showQtyPopup && qtyPopupItem && (
         <QuantityPopup
+          branch={branch}
           item={qtyPopupItem}
           value={qtyPopupValue}
           existingQuantity={cart.find((line) => line.barcode === qtyPopupItem.barcode || line.itemName === qtyPopupItem.name)?.quantity}
@@ -1926,6 +1931,7 @@ export default function BranchBillingProTab({
 }
 
 function QuantityPopup({
+  branch,
   item,
   value,
   existingQuantity,
@@ -1935,6 +1941,7 @@ function QuantityPopup({
   onAdd,
   onClose,
 }: {
+  branch: string;
   item: BillingItem;
   value: string;
   existingQuantity?: number;
@@ -1949,6 +1956,7 @@ function QuantityPopup({
   const isEditingExisting = existingQuantity !== undefined;
   const available = Number(availableStock(item.name, item.barcode));
   const entered = normalizeQtyInput(value, unit);
+  const pricing = entered > 0 && birthdayPricing(branch,item,entered);
   const validationMessage = entered <= 0
     ? `Enter a valid ${unit === 'kg' ? 'weight' : 'quantity'}.`
     : !allowInsufficientStock && entered > available
@@ -1965,6 +1973,9 @@ function QuantityPopup({
         <p className="text-sm font-bold text-slate-500">
           Stock: {allowInsufficientStock && available <= 0 ? 'Not tracked (billing allowed)' : formatQty(available, unit)} · Price: {money(item.price)}/{unit}
         </p>
+        {pricing && <p className="rounded-xl bg-pink-50 p-3 font-bold text-pink-900">
+          {pricing.birthdayFee > 0 && <>Small cake (up to 600 g) +{money(pricing.birthdayFee)} · </>}Total {money(pricing.lineTotal)}
+        </p>}
         {isEditingExisting && (
           <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm font-bold text-amber-800">
             Current cart quantity: {formatQty(existingQuantity, unit)}. The new quantity will replace it, not be added to it.
