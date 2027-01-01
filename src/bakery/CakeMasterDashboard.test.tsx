@@ -20,7 +20,11 @@ vi.mock('@/lib/supabase',async()=>({
   supabase:{
     from:()=>{let rows=state.rows;return {
       select(){return this},order(){return this},
-      eq(key:string,value:string){expect(key).toBe('delivery_date');rows=rows.filter(r=>r.delivery_date===value);return this},
+      eq(key:string,value:string){rows=rows.filter(r=>r[key as 'status'|'delivery_date']===value);return this},
+      not(key:string,op:string,values:string){
+        expect([key,op,values]).toEqual(['status','in','(Dispatched,Cancelled)']);
+        rows=rows.filter(r=>!['Dispatched','Cancelled'].includes(r.status));return this
+      },
       range(start:number,end:number){return {data:rows.slice(start,end+1),error:null}},
     }},
     channel:()=>({on(){return this},subscribe(){return this}}),removeChannel:vi.fn(),
@@ -35,7 +39,7 @@ it.each(['today','all'])('retains new orders after 1000 historical rows in %s an
   try {
     await act(async()=>root.render(<MemoryRouter initialEntries={['/bakery/cake-master?tab='+view]}><CakeMasterDashboard/></MemoryRouter>));
     for(const n of [876,878,879])expect(host.textContent).toContain('SNB-ADV-'+n);
-    expect(host.textContent).toContain(view==='today'?'Dispatched (0)':'Dispatched (1000)');
+    expect(host.textContent).not.toContain('old-0');
     await click('Slip 146');
     await click('Accept Order');
     expect(host.textContent).toContain('Baking');
@@ -48,3 +52,31 @@ it.each(['today','all'])('retains new orders after 1000 historical rows in %s an
 });
 
 
+
+it('defaults to all unfinished work from both branches and refreshes after reconnect',async()=>{
+ const host=document.createElement('div'),root=createRoot(host);
+ const click=async(label:string)=>act(async()=>{[...host.querySelectorAll('button')].find(b=>b.textContent?.includes(label))!.click()});
+ const row=state.rows[1001];
+ state.rows.push(
+   {...row,id:'1003',branch:'VRSNB',order_no:'VRSNB-OLD',delivery_date:'2026-11-02',status:'Baking'},
+   {...row,id:'1004',branch:'VRSNB',order_no:'VRSNB-FUTURE',delivery_date:'2027-01-03',status:'New'},
+   {...row,id:'1005',branch:'SNB',order_no:'SNB-CORRECT',delivery_date:'',status:'Correction Required'},
+   {...row,id:'1006',branch:'VRSNB',order_no:'VRSNB-VOID',status:'Cancelled'},
+ );
+ try {
+  await act(async()=>root.render(<MemoryRouter initialEntries={['/bakery/cake-master']}><CakeMasterDashboard/></MemoryRouter>));
+  for(const id of ['VRSNB-OLD','VRSNB-FUTURE','SNB-CORRECT','SNB-ADV-878'])expect(host.textContent).toContain(id);
+  expect(host.textContent).not.toContain('VRSNB-VOID');
+  state.rows.push({...row,id:'1007',branch:'VRSNB',order_no:'VRSNB-NEW',status:'New'});
+  await act(async()=>{window.dispatchEvent(new Event('online'))});
+  expect(host.textContent).toContain('VRSNB-NEW');
+  await click('Today only');
+  expect(host.textContent).not.toContain('VRSNB-OLD');
+  expect(host.textContent).toContain('VRSNB-NEW');
+  await click('All dates');
+  await click('Cancelled');
+  expect(host.textContent).toContain('VRSNB-VOID');
+  await click('Active');
+  expect(host.textContent).toContain('VRSNB-OLD');
+ }finally{act(()=>root.unmount());state.rows.splice(1003)}
+});

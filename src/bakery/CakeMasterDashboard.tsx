@@ -157,6 +157,7 @@ function OrderCard({
               {unnoticed && <span className="rounded-md bg-red-100 px-1.5 py-0.5 text-[10px] font-black text-red-700">NEEDS ATTENTION</span>}
             </div>
             <p className="mt-0.5 truncate text-sm font-black text-slate-950">{order.customerName || 'Customer'} · {order.orderNo}</p>
+            <p className="text-xs font-bold text-teal-800">{order.deliveryDate || 'No delivery date'} {order.deliveryTime}</p>
             <p className="truncate text-[11px] font-bold text-slate-500">
               {order.cakeKg} · {order.flavor} · {order.shape}
             </p>
@@ -243,8 +244,8 @@ function OrderCard({
 
 export default function CakeMasterDashboard() {
   const { currentUser } = useAuthStore();
-  const [searchParams] = useSearchParams();
-  const view = searchParams.get('tab') === 'all' ? 'all' : 'today';
+  const [searchParams, setSearchParams] = useSearchParams();
+  const view = searchParams.get('tab') === 'today' ? 'today' : 'all';
 
   const [orders, setOrders] = useState<CakeMasterOrder[]>([]);
   const [loading, setLoading] = useState(true);
@@ -255,6 +256,9 @@ export default function CakeMasterDashboard() {
 
   const [today, setToday] = useState(todayStr);
   const deliveryDate = view === 'today' ? today : null;
+  // Never download completed history to find unfinished work.
+  const historyStatus = workflowView === 'dispatched' ? 'Dispatched' : workflowView === 'cancelled' ? 'Cancelled' : null;
+  const [loadError,setLoadError] = useState('');
   const request = useRef(0);
   const load = useCallback(async (background = false) => {
     const token = ++request.current;
@@ -263,11 +267,13 @@ export default function CakeMasterDashboard() {
     const { data, error: err } = await fetchAllRows<Record<string, unknown>>('cake_master_orders', q => {
       let query = q.select('id, branch, order_no, slip_number, customer_name, mobile, delivery_date, delivery_time, cake_kg, quantity, prepared_quantity, flavor, shape, cream_type, message_on_cake, design_notes, order_value, advance_amount, balance_amount, status, created_at, correction_reason, correction_requested_by, cancellation_reason, cancelled_by');
       if (deliveryDate) query = query.eq('delivery_date', deliveryDate);
+      query = historyStatus ? query.eq('status',historyStatus) : query.not('status','in','(Dispatched,Cancelled)');
       return query.order('delivery_date').order('delivery_time').order('id');
     }).catch(() => ({data: [], error: 'Could not load cake orders. Please refresh.'}));
     if (token !== request.current) return;
     setLoading(false);
-    if (err) { setError(err); return; }
+    if (err) { setLoadError('Orders may be out of date. '+err); return; }
+    setLoadError('');
     if (!background) setError('');
     const mapped = data.map(mapRow);
     setOrders(mapped);
@@ -279,7 +285,7 @@ export default function CakeMasterDashboard() {
       if (isNew) playNewOrderAlert();
       knownIds.current = new Set(mapped.map((o) => o.id));
     }
-  }, [deliveryDate]);
+  }, [deliveryDate, historyStatus]);
 
   useEffect(() => {
     knownIds.current = null;
@@ -292,13 +298,15 @@ export default function CakeMasterDashboard() {
       if (!deliveryDate || day === deliveryDate) void load(true);
     };
     document.addEventListener('visibilitychange', refresh);
-    const timer = window.setInterval(refresh, deliveryDate ? 60000 : 300000);
+    window.addEventListener('online', refresh);
+    const timer = window.setInterval(refresh, historyStatus ? 300000 : 30000);
     return () => {
       ++request.current;
       window.clearInterval(timer);
+      window.removeEventListener('online', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [load, deliveryDate]);
+  }, [load, deliveryDate, historyStatus]);
 
   useEffect(() => {
     // REALTIME FIX (2026-09-01): this channel has no `filter` (intentional —
@@ -315,7 +323,8 @@ export default function CakeMasterDashboard() {
         const event = payload as { eventType?: string; new?: Record<string, unknown>; old?: { id?: string } };
         const id = String(event.new?.id ?? event.old?.id ?? '');
         if (!id) return;
-        if (event.eventType === 'DELETE' || (deliveryDate && event.new?.delivery_date !== deliveryDate)) {
+        const outsideView = historyStatus ? event.new?.status !== historyStatus : ['Dispatched','Cancelled'].includes(String(event.new?.status));
+        if (event.eventType === 'DELETE' || outsideView || (deliveryDate && event.new?.delivery_date !== deliveryDate)) {
           setOrders((current) => current.filter((o) => o.id !== id));
           knownIds.current?.delete(id);
           return;
@@ -331,7 +340,7 @@ export default function CakeMasterDashboard() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [deliveryDate]);
+  }, [deliveryDate, historyStatus]);
   // BUG FIX: this used to drop Dispatched orders out of `todaysOrders`
   // before the workflowView filter ever ran, so a Dispatched tab/subtab
   // would always show zero results while on the "today" date scope (the
@@ -347,12 +356,12 @@ export default function CakeMasterDashboard() {
     if (workflowView === 'dispatched') return order.status === 'Dispatched';
     if (workflowView === 'corrections') return order.status === 'Correction Required';
     if (workflowView === 'cancelled') return order.status === 'Cancelled';
-    // Active tab: everything still in flight -- explicitly excludes
-    // Dispatched now that it has its own tab, plus Corrections/Cancelled
-    // which already have theirs.
-    return !['Correction Required', 'Cancelled', 'Dispatched'].includes(order.status);
+    return order.status !== 'Cancelled' && order.status !== 'Dispatched';
   });
 
+  // Today's work comes first, followed by overdue, undated and upcoming orders.
+  const priority = (o:CakeMasterOrder) => o.deliveryDate === today ? 0 : !o.deliveryDate || o.deliveryDate < today ? 1 : 2;
+  if (!historyStatus) visibleOrders.sort((a,b)=>priority(a)-priority(b));
   const unnoticedIds = useMemo(
     () => new Set(dateOrders.filter((o) => o.status === 'New').map((o) => o.id)),
     [dateOrders],
@@ -375,6 +384,13 @@ export default function CakeMasterDashboard() {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-3 sm:p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        {(['all','today'] as const).map(scope=><button type="button" key={scope}
+          aria-pressed={scope===view} className={cn('rounded-xl px-4 py-3 text-sm font-bold',scope===view?'bg-teal-800 text-white':'bg-white text-slate-700')}
+          onClick={()=>{setSearchParams({tab:scope});setWorkflowView('active');}}>
+          {scope==='all'?'All dates':'Today only'}
+        </button>)}
+      </div>
       {newCount > 0 && (
         <div className="flex items-center gap-2 rounded-2xl border border-red-300 bg-red-50 px-3.5 py-2.5">
           <AlertTriangle className="size-4 shrink-0 animate-pulse text-red-600" />
@@ -406,9 +422,10 @@ export default function CakeMasterDashboard() {
       </div>
 
       <div className="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm">
-        {([['active', 'Active'], ['dispatched', `Dispatched (${dateOrders.filter(order => order.status === 'Dispatched').length})`], ['corrections', `Corrections (${dateOrders.filter(order => order.status === 'Correction Required').length})`], ['cancelled', `Cancelled (${dateOrders.filter(order => order.status === 'Cancelled').length})`]] as const).map(([id, label]) => <button key={id} type="button" onClick={() => setWorkflowView(id)} className={cn('rounded-xl px-4 py-2 text-xs font-black', workflowView === id ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-600')}>{label}</button>)}
+        {([['active', 'Active'], ['dispatched', 'Dispatched'], ['corrections', 'Corrections'], ['cancelled', 'Cancelled']] as const).map(([id, label]) => <button key={id} type="button" onClick={() => setWorkflowView(id)} className={cn('rounded-xl px-4 py-2 text-xs font-black', workflowView === id ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-600')}>{label}</button>)}
       </div>
 
+      {loadError && <p role="alert" className="rounded-xl bg-red-50 p-3 font-bold text-red-800">{loadError}</p>}
       {error && (
         <div className="flex items-center gap-2 rounded-2xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-bold text-red-700">
           <AlertTriangle className="size-4 shrink-0" />{error}
@@ -417,11 +434,11 @@ export default function CakeMasterDashboard() {
 
       {loading ? (
         <LoadingSkeleton />
-      ) : visibleOrders.length === 0 ? (
+      ) : loadError && !visibleOrders.length ? null : visibleOrders.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-200 py-16 text-center">
           <Cake className="size-8 text-slate-300" />
           <p className="text-sm font-bold text-slate-400">
-            {view === 'today' ? 'No cake deliveries scheduled for today.' : 'No cake orders yet.'}
+            No matching orders for {view === 'today' ? 'today' : 'this status'}.
           </p>
         </div>
       ) : (
