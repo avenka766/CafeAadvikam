@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/authStore';
-import { supabase } from '@/lib/supabase';
+import { supabase, fetchAllRows } from '@/lib/supabase';
 import { businessDate } from '@/lib/businessDate';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton';
 
@@ -253,18 +253,23 @@ export default function CakeMasterDashboard() {
   const [workflowView, setWorkflowView] = useState<'active' | 'dispatched' | 'corrections' | 'cancelled'>('active');
   const knownIds = useRef<Set<string> | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    const { data, error: err } = await supabase
-      .from('cake_master_orders')
-      .select('id, branch, order_no, slip_number, customer_name, mobile, delivery_date, delivery_time, cake_kg, quantity, prepared_quantity, flavor, shape, cream_type, message_on_cake, design_notes, order_value, advance_amount, balance_amount, status, created_at, correction_reason, correction_requested_by, cancellation_reason, cancelled_by')
-      .order('delivery_date', { ascending: true })
-      .order('delivery_time', { ascending: true })
-      .limit(500);
+  const [today, setToday] = useState(todayStr);
+  const deliveryDate = view === 'today' ? today : null;
+  const request = useRef(0);
+  const load = useCallback(async (background = false) => {
+    const token = ++request.current;
+    if (!background) setLoading(true);
+    // Filter before pagination so completed history cannot push today's work off the list.
+    const { data, error: err } = await fetchAllRows<Record<string, unknown>>('cake_master_orders', q => {
+      let query = q.select('id, branch, order_no, slip_number, customer_name, mobile, delivery_date, delivery_time, cake_kg, quantity, prepared_quantity, flavor, shape, cream_type, message_on_cake, design_notes, order_value, advance_amount, balance_amount, status, created_at, correction_reason, correction_requested_by, cancellation_reason, cancelled_by');
+      if (deliveryDate) query = query.eq('delivery_date', deliveryDate);
+      return query.order('delivery_date').order('delivery_time').order('id');
+    }).catch(() => ({data: [], error: 'Could not load cake orders. Please refresh.'}));
+    if (token !== request.current) return;
     setLoading(false);
-    if (err) { setError(err.message); return; }
-    setError('');
-    const mapped = (data || []).map(mapRow);
+    if (err) { setError(err); return; }
+    if (!background) setError('');
+    const mapped = data.map(mapRow);
     setOrders(mapped);
 
     if (knownIds.current === null) {
@@ -274,9 +279,26 @@ export default function CakeMasterDashboard() {
       if (isNew) playNewOrderAlert();
       knownIds.current = new Set(mapped.map((o) => o.id));
     }
-  }, []);
+  }, [deliveryDate]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    knownIds.current = null;
+    setOrders([]);
+    void load();
+    const refresh = () => {
+      if (document.hidden) return;
+      const day = todayStr();
+      setToday(day);
+      if (!deliveryDate || day === deliveryDate) void load(true);
+    };
+    document.addEventListener('visibilitychange', refresh);
+    const timer = window.setInterval(refresh, deliveryDate ? 60000 : 300000);
+    return () => {
+      ++request.current;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [load, deliveryDate]);
 
   useEffect(() => {
     // REALTIME FIX (2026-09-01): this channel has no `filter` (intentional —
@@ -293,7 +315,7 @@ export default function CakeMasterDashboard() {
         const event = payload as { eventType?: string; new?: Record<string, unknown>; old?: { id?: string } };
         const id = String(event.new?.id ?? event.old?.id ?? '');
         if (!id) return;
-        if (event.eventType === 'DELETE') {
+        if (event.eventType === 'DELETE' || (deliveryDate && event.new?.delivery_date !== deliveryDate)) {
           setOrders((current) => current.filter((o) => o.id !== id));
           knownIds.current?.delete(id);
           return;
@@ -309,9 +331,7 @@ export default function CakeMasterDashboard() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [load]);
-
-  const today = todayStr();
+  }, [deliveryDate]);
   // BUG FIX: this used to drop Dispatched orders out of `todaysOrders`
   // before the workflowView filter ever ran, so a Dispatched tab/subtab
   // would always show zero results while on the "today" date scope (the
@@ -334,8 +354,8 @@ export default function CakeMasterDashboard() {
   });
 
   const unnoticedIds = useMemo(
-    () => new Set(orders.filter((o) => o.status === 'New').map((o) => o.id)),
-    [orders],
+    () => new Set(dateOrders.filter((o) => o.status === 'New').map((o) => o.id)),
+    [dateOrders],
   );
   const newCount = unnoticedIds.size;
   const bakingCount = useMemo(() => orders.filter((o) => o.status === 'Baking').length, [orders]);
@@ -386,7 +406,7 @@ export default function CakeMasterDashboard() {
       </div>
 
       <div className="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm">
-        {([['active', 'Active'], ['dispatched', `Dispatched (${orders.filter(order => order.status === 'Dispatched').length})`], ['corrections', `Corrections (${orders.filter(order => order.status === 'Correction Required').length})`], ['cancelled', `Cancelled (${orders.filter(order => order.status === 'Cancelled').length})`]] as const).map(([id, label]) => <button key={id} type="button" onClick={() => setWorkflowView(id)} className={cn('rounded-xl px-4 py-2 text-xs font-black', workflowView === id ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-600')}>{label}</button>)}
+        {([['active', 'Active'], ['dispatched', `Dispatched (${dateOrders.filter(order => order.status === 'Dispatched').length})`], ['corrections', `Corrections (${dateOrders.filter(order => order.status === 'Correction Required').length})`], ['cancelled', `Cancelled (${dateOrders.filter(order => order.status === 'Cancelled').length})`]] as const).map(([id, label]) => <button key={id} type="button" onClick={() => setWorkflowView(id)} className={cn('rounded-xl px-4 py-2 text-xs font-black', workflowView === id ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-600')}>{label}</button>)}
       </div>
 
       {error && (
