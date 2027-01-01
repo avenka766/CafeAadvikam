@@ -305,8 +305,8 @@ export function navForRole(role?: string): NavItem[] {
       ];
     case 'cake_master':
       return [
-        { label: "Today's Deliveries", path: '/bakery/cake-master', icon: <CalendarClock className="size-4" />, group: 'Main' },
-        { label: 'All Orders', path: '/bakery/cake-master?tab=all', icon: <ClipboardList className="size-4" />, group: 'Main' },
+        { label: 'All Orders', path: '/bakery/cake-master', icon: <ClipboardList className="size-4" />, group: 'Main' },
+        { label: "Today's Deliveries", path: '/bakery/cake-master?tab=today', icon: <CalendarClock className="size-4" />, group: 'Main' },
       ];
     case 'receiver_vrsnb':
       return [
@@ -584,18 +584,18 @@ export default function WorkspaceChrome({ children }: WorkspaceChromeProps) {
       isFullscreenBillingRoute && 'workspace-branch-billing',
       isReceiverOrderRole && 'workspace-receiver-order',
     )}>
-      {items.length > 0 && !isFullscreenBillingRoute && (
+      {items.length > 0 && (androidAdmin || !isFullscreenBillingRoute) && (
         <>
-          <button
+          {!androidAdmin && <button
             type="button"
             aria-label="Open dashboard menu"
             aria-expanded={mobileNavOpen}
             onClick={() => setMobileNavOpen(true)}
-            className={cn('workspace-mobile-menu-button', !androidAdmin && 'md:hidden')}
+            className="workspace-mobile-menu-button md:hidden"
           >
             <Menu className="size-5" />
             <span>Menu</span>
-          </button>
+          </button>}
 
           {mobileNavOpen && (
             <div className={cn('workspace-mobile-nav-layer', !androidAdmin && 'md:hidden')} role="dialog" aria-modal="true" aria-label="Dashboard navigation">
@@ -606,7 +606,7 @@ export default function WorkspaceChrome({ children }: WorkspaceChromeProps) {
                     <div className="workspace-brand-mark"><Sparkles className="size-5" /></div>
                     <div>
                       <p className="text-xs font-black uppercase tracking-[0.28em] text-white/45">Aadvikam</p>
-                      <h2 className="font-display text-2xl font-black leading-none text-white">Cafe OS</h2>
+                      <h2 className="font-display text-2xl font-black leading-none text-white">{androidAdmin ? 'SNB Staff' : 'Cafe OS'}</h2>
                     </div>
                   </div>
                   <button type="button" aria-label="Close dashboard menu" onClick={() => setMobileNavOpen(false)} className="workspace-mobile-close">
@@ -632,7 +632,7 @@ export default function WorkspaceChrome({ children }: WorkspaceChromeProps) {
         </>
       )}
 
-      <aside className={isFullscreenBillingRoute ? "hidden" : "workspace-sidebar hidden md:flex"}>
+      <aside className={androidAdmin || isFullscreenBillingRoute ? "hidden" : "workspace-sidebar hidden md:flex"}>
         <div className="workspace-brand-card">
           <div className="workspace-brand-mark"><Sparkles className="size-5" /></div>
           <div>
