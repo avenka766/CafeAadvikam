@@ -1044,7 +1044,13 @@ export function AdvanceCakeOrdersTab({ branch, branchStock, source = 'branch', c
         newValue: `Discount ${money(discountAmount)} - Reason: ${closingOverrides.discountReason.trim()}`,
       });
     }
-    if (orderKind !== 'custom' || branch === 'SNB') void fetchBranchData(branch, false, rpcPaymentMode === 'credit' ? ['stock', 'sales', 'advance', 'credit'] : ['stock', 'sales', 'advance']); // EGRESS FIX: finalizing can deduct stock, record a sale, close the advance order, and (credit mode) touch credit sales
+    // The finalization RPC owns stock deduction. Bypass cached and in-flight
+    // reads from before commit, without delaying the receipt or deducting locally.
+    const refreshAfterBilling = orderKind !== 'custom' || branch === 'SNB'
+      ? fetchBranchData(branch, true, rpcPaymentMode === 'credit'
+          ? ['stock', 'sales', 'advance', 'credit']
+          : ['stock', 'sales', 'advance'])
+      : undefined;
     if (balanceAmount > 0 && !isSnbOrder && rpcPaymentMode !== 'credit') {
       const movementLines = paymentSplits.length > 0 ? paymentSplits : [{ mode: rpcPaymentMode, amount: balanceAmount }];
       movementLines.forEach((line) => addCashMovement({ branch, amount: line.amount, paymentMode: line.mode, direction: 'in', purpose: 'Advance balance collection', enteredBy: auditActor, referenceNumber: billNo, remarks: `${o.orderNo} ${o.customerName}` }));
@@ -1151,6 +1157,7 @@ export function AdvanceCakeOrdersTab({ branch, branchStock, source = 'branch', c
     });
     void printCounterBill({ ...finalBill, _advanceAmount: o.advanceAmount || 0 } as typeof finalBill, false)
       .catch(error => window.alert(`Bill ${billNo} was saved. ${error instanceof Error ? error.message : 'Printing failed.'}`));
+    await refreshAfterBilling;
     setCollectingId(null);
     setClosingOrder(null);
     return null;
