@@ -5,11 +5,11 @@ export interface CashierPayment {
  cashier_username?: string | null; collected_by?: string | null; counter_session_id?: string | null;
 }
 export function buildCashierSalesRows(bills: BranchBillRecord[], returns: ReturnRecord[], payments: CashierPayment[], sessions: {id:string;cashier_username:string|null}[]) {
- const map=new Map<string,{name:string;grossSales:number;discount:number;returns:number;netSales:number;bills:number;cash:number;upi:number;card:number;credit:number;advance:number;advanceBalance:number;sessions:number;totalAmount:number}>();
+ const map=new Map<string,{name:string;grossSales:number;discount:number;returns:number;netSales:number;bills:number;cash:number;upi:number;card:number;credit:number;advance:number;advanceBalance:number;advanceClosing:number;sessions:number;totalAmount:number}>();
  const sessionIds=new Map<string,Set<string>>();
  const rowFor=(name?:string|null)=>{
   const label=name?.trim()||'Legacy / Unattributed';
-  if(!map.has(label))map.set(label,{name:label,grossSales:0,discount:0,returns:0,netSales:0,bills:0,cash:0,upi:0,card:0,credit:0,advance:0,advanceBalance:0,sessions:0,totalAmount:0});
+  if(!map.has(label))map.set(label,{name:label,grossSales:0,discount:0,returns:0,netSales:0,bills:0,cash:0,upi:0,card:0,credit:0,advance:0,advanceBalance:0,advanceClosing:0,sessions:0,totalAmount:0});
   return map.get(label)!;
  };
  const session=(name:string,id?:string|null)=>{if(!id)return;const ids=sessionIds.get(name)||new Set<string>();ids.add(id);sessionIds.set(name,ids);};
@@ -19,6 +19,8 @@ export function buildCashierSalesRows(bills: BranchBillRecord[], returns: Return
  for(const b of bills){
   const row=rowFor(b.biller);
   row.grossSales+=b.total;
+  // Count final invoices once, even when the remaining payment is zero or split.
+  if(b.source==='advance-final')row.advanceClosing+=b.total;
   row.discount+=b.discount;
   row.bills++;
   if(b.paymentMode==='credit'){
