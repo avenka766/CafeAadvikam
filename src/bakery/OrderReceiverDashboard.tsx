@@ -3171,7 +3171,7 @@ export default function OrderReceiverDashboard() {
                           : "Create today’s bakery requirement with live branch stock and a complete-order note.";
 
 
-  const native = isNativeApp();
+  const native = isNativeApp() && import.meta.env.VITE_ANDROID_ADMIN_BUILD !== 'true';
 
   return (
     <div className={cn('order-receiver-workspace dashboard-screen flex h-full min-h-0 flex-col overflow-hidden bg-transparent pb-2 font-semibold', native && 'owner-native-shell')}>
@@ -3293,7 +3293,7 @@ export default function OrderReceiverDashboard() {
               }}
             />
           ) : (
-            <div className="bg-card border border-border rounded-3xl overflow-hidden shadow-soft">
+            <div className="receiver-stock-panel bg-card border border-border rounded-3xl overflow-hidden shadow-soft">
               <BranchStockForm
                 branch={branch}
                 onSubmitted={() => {
@@ -3415,6 +3415,7 @@ export default function OrderReceiverDashboard() {
             branchThresholds={thresholds[branch]}
             loading={branchLoading}
             stockMismatches={stockMismatches}
+            showDispatchDateFilter
             allowManualUpdate={false}
           />
         )}
