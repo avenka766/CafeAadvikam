@@ -4259,14 +4259,17 @@ function CashierClosureTab(props: { dbReports: ReturnType<typeof useSnbAdminRepo
   ));
 
   return (
-    <Panel title="Cashier Closed · Cash Denominations" icon={<CalendarClock className="size-4" />}
+    <Panel title="Cashier Closure" icon={<CalendarClock className="size-4" />}
       action={<div className="flex flex-wrap gap-2">
         <button disabled={db.loading} className={btnCls} onClick={() => void db.refresh()}><RefreshCcw className="size-4" /> Refresh</button>
         <button disabled={!rows.length} className={cn(btnCls, "bg-slate-950 text-white")} onClick={exportDenominations}><Download className="size-4" /> Excel</button>
       </div>}>
-      <DataTable headers={["Date", "Cashier", "Closed At", "Opening Cash", "Counted Cash", "Denominations"]}
+      <DataTable headers={["Date", "Cashier", "Closed At", "Bills", "Cash Sales", "UPI Sales", "Card Sales", "Opening Cash", "Expected Cash", "Counted Cash", "Cash Difference", "Denominations"]}
         rows={rows.map(row => [row.business_date, row.cashier_display_name || row.cashier_username || "Legacy / Unattributed",
-          row.closed_at ? fmtDateTime(row.closed_at) : "—", money(asNumber(row.opening_cash)), money(asNumber(row.counted_cash)),
+          row.closed_at ? fmtDateTime(row.closed_at) : "—", asNumber(row.bill_count),
+          money(asNumber(row.cash_sales)), money(asNumber(row.upi_sales)), money(asNumber(row.card_sales)),
+          money(asNumber(row.opening_cash)), money(asNumber(row.expected_cash)), money(asNumber(row.counted_cash)),
+          money(asNumber(row.difference)),
           <button key="denom" className={btnCls} onClick={() => setDenomRow(row)}><WalletCards className="size-4" /> View count</button>])}
         empty="No closed counters in the selected date range." />
       {denomRow && <DenominationAuditModal row={denomRow} onClose={() => setDenomRow(null)} />}
