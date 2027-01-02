@@ -2308,7 +2308,7 @@ export function CashierClosureTab({ branch, source = 'branch' }: ModuleProps) {
         || closureRpcError.code === '42883'
         || /finalize_branch_counter_closure_secure.*schema cache|function.*not found/i.test(closureRpcError.message || '');
       if (!rpcUnavailable || cashOnly) {
-        setSavedMessage(`Failed to finalize counter closure: ${closureRpcError.message}`);
+        setSavedMessage(isCashierView ? 'Could not finalize the counter. Refresh and check its status before retrying.' : `Failed to finalize counter closure: ${closureRpcError.message}`);
         return;
       }
 
@@ -2329,7 +2329,7 @@ export function CashierClosureTab({ branch, source = 'branch' }: ModuleProps) {
       }
       if (closureInsertError) {
         const missingLedger = closureInsertError.code === '42P01' || closureInsertError.code === 'PGRST205';
-        setSavedMessage(missingLedger
+        setSavedMessage(isCashierView ? 'Could not save the closure. Refresh and check the counter status.' : missingLedger
           ? 'The branch closure table is missing from Supabase. Apply the branch core migration before saving closure.'
           : `Failed to save closure in Supabase: ${closureInsertError.message}`);
         return;
@@ -2382,7 +2382,7 @@ export function CashierClosureTab({ branch, source = 'branch' }: ModuleProps) {
             .eq('status', 'open')).error;
         }
         if (sessionCloseError) {
-          setSavedMessage(`Closure saved, but counter session finalization failed: ${sessionCloseError.message}`);
+          setSavedMessage(isCashierView ? 'Closure recorded, but the counter could not be closed. Contact your admin.' : `Closure saved, but counter session finalization failed: ${sessionCloseError.message}`);
           return;
         }
       }
@@ -2755,11 +2755,11 @@ export function CashierClosureTab({ branch, source = 'branch' }: ModuleProps) {
           </div>
         </div>
         {openSavedMessage && <p className="mt-3 rounded-xl bg-emerald-50 px-3 py-2 text-sm font-black text-emerald-700">{openSavedMessage}</p>}
-        {closureMessage && <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-sm font-black text-amber-800">{closureMessage}</p>}
+        {closureMessage && <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-sm font-black text-amber-800">{isCashierView ? 'Unable to verify counter records. Refresh before closing.' : closureMessage}</p>}
         {savedMessage && <p className={cn('mt-3 rounded-xl px-3 py-2 text-sm font-black', savedMessage.includes('closure saved') || savedMessage.includes('Cashier closure saved') ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700')}>{savedMessage}</p>}
       </div>
 
-      {closureFiguresUnderstated && (
+      {!isCashierView && closureFiguresUnderstated && (
         <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-900">
           This device is only showing <span className="font-black">{deviceBillCount}</span> bill(s) / {money(deviceCash)} cash for this counter,
           but the server has <span className="font-black">{authTotals?.billCount}</span> bill(s) / {money(authTotals?.cashTotal || 0)} cash and {money(authTotals?.upiTotal || 0)} UPI.
@@ -2778,9 +2778,9 @@ export function CashierClosureTab({ branch, source = 'branch' }: ModuleProps) {
           <Kpi label="Cancelled" value={todayReturns.length} icon={<XCircle/>} tone="red"/>
         </div>
       )}
-      {isSnbOrder && <div className="rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-900">This closure contains only collections linked to this SNB Order counter session. Advance transactions: <span className="font-black">{counterSnapshot.paymentCount}</span> - Cash <span className="font-black">{money(counterSnapshot.advanceCash)}</span> - UPI <span className="font-black">{money(counterSnapshot.advanceUpi)}</span> - Card <span className="font-black">{money(counterSnapshot.advanceCard)}</span>. The finalized session is visible in SNB Admin under Cashier Closure and Daily Closure Report.</div>}
+      {!isCashierView && isSnbOrder && <div className="rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-900">This closure contains only collections linked to this SNB Order counter session. Advance transactions: <span className="font-black">{counterSnapshot.paymentCount}</span> - Cash <span className="font-black">{money(counterSnapshot.advanceCash)}</span> - UPI <span className="font-black">{money(counterSnapshot.advanceUpi)}</span> - Card <span className="font-black">{money(counterSnapshot.advanceCard)}</span>. The finalized session is visible in SNB Admin under Cashier Closure and Daily Closure Report.</div>}
 
-      {todayReturns.length > 0 && (
+      {!isCashierView && todayReturns.length > 0 && (
         <Section title="Refund Register" icon={<RotateCcw className="size-5"/>}>
           <div className="overflow-x-auto rounded-2xl border border-red-200">
             <table className="w-full min-w-[820px] text-sm">
@@ -2923,7 +2923,7 @@ export function CashierClosureTab({ branch, source = 'branch' }: ModuleProps) {
       )}
 
 
-    {!cashOnly && counterTodayBills.length > 0 && (
+    {!isCashierView && counterTodayBills.length > 0 && (
       <Section title={`Today's Bills (${counterTodayBills.length})`} icon={<Receipt className="size-5"/>}>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[600px] text-sm">
