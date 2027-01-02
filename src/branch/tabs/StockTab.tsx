@@ -8,7 +8,8 @@ import {
   Undo2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { SectionHeader, EmptyState, fmt } from '../components';
+import { businessDateTime, startOfBusinessDayISO } from '@/lib/businessDate';
+import { SectionHeader, EmptyState } from '../components';
 import { useBranchStore } from '../branchStore';
 import { useAuthStore } from '@/stores/authStore';
 import { useBranchOpsStore } from '../branchOpsStore';
@@ -26,6 +27,7 @@ interface Props {
   branchThresholds: Record<string, number>;
   loading: boolean;
   stockMismatches: StockMismatch[];
+  showDispatchDateFilter?: boolean;
   allowManualUpdate?: boolean;
 }
 
@@ -432,7 +434,7 @@ function IncomingActionForm({ mode, defaultQty, unit, onCancel, onSubmit }: {
 
 type StockSubTab = 'incoming' | 'current' | 'manual' | 'negative' | 'threshold';
 
-export function StockTab({ branch, branchStock, branchIncoming, branchThresholds, loading, stockMismatches, allowManualUpdate = true }: Props) {
+export function StockTab({ branch, branchStock, branchIncoming, branchThresholds, loading, stockMismatches, showDispatchDateFilter = false, allowManualUpdate = true }: Props) {
   const { confirmIncoming, syncIncomingFromDispatches, fetchBranchData } = useBranchStore();
   const { addNotification } = useBranchOpsStore();
   const { currentUser } = useAuthStore();
@@ -514,10 +516,23 @@ export function StockTab({ branch, branchStock, branchIncoming, branchThresholds
   const outOfStockItems = fullStock.filter((s) => s.quantity <= 0);
   const negativeItems   = fullStock.filter((s) => s.quantity < 0);
 
-  const today = new Date().toDateString();
-  // Show ALL unconfirmed incoming — no date cutoff.
-  // Items dispatched days ago that were never confirmed must still be actionable.
-  const todayIncoming = branchIncoming.filter((inc) => !inc.confirmed);
+  const [todayOnly, setTodayOnly] = useState(false);
+  const [dayStart, setDayStart] = useState(() => Date.parse(startOfBusinessDayISO()));
+  useEffect(() => {
+    if (!todayOnly) return;
+    const rollover = window.setTimeout(() => {
+      setDayStart(Date.parse(startOfBusinessDayISO()));
+    }, Math.max(1, dayStart + 86400000 - Date.now()));
+    return () => window.clearTimeout(rollover);
+  }, [todayOnly, dayStart]);
+
+  // Incoming receivedAt stores the dispatch timestamp. Filter before grouping by invoice.
+  const visibleIncoming = branchIncoming.filter(inc => {
+    if (inc.confirmed) return false;
+    if (!todayOnly) return true;
+    const sent = Date.parse(inc.receivedAt);
+    return sent >= dayStart && sent < dayStart + 86400000;
+  });
 
   // FEATURE (2026-09-06, REVERTED 2026-09-16, RE-ADDED — NARROWLY — 2026-09-28):
   // the original grouping merged same-item rows across ANY dispatch, which
@@ -532,8 +547,8 @@ export function StockTab({ branch, branchStock, branchIncoming, branchThresholds
   // advance-order dispatch with no invoice at all) stays one row per entry,
   // matching the 2026-09-16 decision.
   interface IncomingGroup { key: string; itemName: string; unit: 'pcs' | 'kg'; advanceOrderNo: string | null; invoiceNos: string; entries: IncomingStock[]; totalQuantity: number; receivedAt: string; dispatchedBy: string; }
-  const actionableIncoming = todayIncoming.filter((inc) => !(disputedIncoming[inc.id] || inc.disputed) && !inc.returnRequested);
-  const lockedIncoming = todayIncoming.filter((inc) => (disputedIncoming[inc.id] || inc.disputed) || inc.returnRequested);
+  const actionableIncoming = visibleIncoming.filter((inc) => !(disputedIncoming[inc.id] || inc.disputed) && !inc.returnRequested);
+  const lockedIncoming = visibleIncoming.filter((inc) => (disputedIncoming[inc.id] || inc.disputed) || inc.returnRequested);
   const actionableGroupMap = new Map<string, IncomingStock[]>();
   for (const inc of actionableIncoming) {
     const invoiceNo = (inc.invoiceNo ?? '').trim();
@@ -659,8 +674,9 @@ export function StockTab({ branch, branchStock, branchIncoming, branchThresholds
   const [confirmingSelected, setConfirmingSelected] = useState(false);
   const [confirmSelectedError, setConfirmSelectedError] = useState('');
   const toggleSelected = (id: string) => setSelectedIncoming((prev) => ({ ...prev, [id]: !prev[id] }));
+  const selectedIds = actionableIncoming.filter(inc => selectedIncoming[inc.id]).map(inc => inc.id);
   const handleConfirmSelected = async () => {
-    const ids = Object.entries(selectedIncoming).filter(([, checked]) => checked).map(([id]) => id);
+    const ids = selectedIds;
     if (ids.length === 0) return;
     setConfirmingSelected(true);
     setConfirmSelectedError('');
@@ -673,7 +689,7 @@ export function StockTab({ branch, branchStock, branchIncoming, branchThresholds
   };
 
   const SUBTABS: { id: StockSubTab; label: string }[] = [
-    { id: 'incoming', label: `Incoming${todayIncoming.length > 0 ? ` (${todayIncoming.length})` : ''}` },
+    { id: 'incoming', label: `Incoming${visibleIncoming.length > 0 ? ` (${visibleIncoming.length})` : ''}` },
     { id: 'current',  label: 'Current stock' },
     ...(allowManualUpdate ? [{ id: 'manual' as const, label: 'Update stock' }] : []),
     { id: 'negative', label: `Negative${negativeItems.length > 0 ? ` (${negativeItems.length})` : ''}` },
@@ -712,22 +728,39 @@ export function StockTab({ branch, branchStock, branchIncoming, branchThresholds
             title="Incoming Stock"
             right={
               <div className="flex flex-wrap items-center gap-2">
+                {showDispatchDateFilter && (
+                  <div role="group" aria-label="Dispatch date (IST)" className="inline-flex rounded-full bg-muted p-1">
+                    {[false, true].map(onlyToday => (
+                      <button key={String(onlyToday)} type="button" aria-pressed={todayOnly === onlyToday}
+                        disabled={confirmingSelected}
+                        onClick={() => {
+                          if (todayOnly === onlyToday) return;
+                          setSelectedIncoming({});
+                          setDayStart(Date.parse(startOfBusinessDayISO()));
+                          setTodayOnly(onlyToday);
+                        }}
+                        className={cn('rounded-full px-3 py-2 text-xs font-semibold', todayOnly === onlyToday ? 'bg-emerald-800 text-white' : 'text-muted-foreground')}>
+                        {onlyToday ? 'Today' : 'All'}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <button onClick={handleRefreshIncoming} disabled={syncing}
                   className="inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground bg-muted px-2.5 py-1 rounded-full disabled:opacity-50 transition active:scale-95">
                   <RefreshCw className={cn('size-3', syncing && 'animate-spin')} />
                   {syncing ? 'Checking…' : 'Refresh'}
                 </button>
-                {Object.values(selectedIncoming).some(Boolean) && (
+                {selectedIds.length > 0 && (
                   <button onClick={() => void handleConfirmSelected()} disabled={confirmingSelected}
                     className="inline-flex items-center gap-1 text-xs font-semibold text-white bg-slate-900 px-2.5 py-1 rounded-full disabled:opacity-50 transition active:scale-95">
                     {confirmingSelected ? <Loader2 className="size-3 animate-spin" /> : <CheckCircle2 className="size-3" />}
-                    {confirmingSelected ? 'Adding…' : `Confirm Selected (${Object.values(selectedIncoming).filter(Boolean).length})`}
+                    {confirmingSelected ? 'Adding…' : `Confirm Selected (${selectedIds.length})`}
                   </button>
                 )}
                 {/* FEATURE (2026-09-06): "Remove confirm All button" — removed per
                     owner request; Confirm Selected + per-row Confirm remain. */}
-                {todayIncoming.length > 0 && (
-                  <span className="text-xs text-muted-foreground">{todayIncoming.length} pending</span>
+                {visibleIncoming.length > 0 && (
+                  <span className="text-xs text-muted-foreground">{visibleIncoming.length} pending</span>
                 )}
               </div>
             }
@@ -747,8 +780,8 @@ export function StockTab({ branch, branchStock, branchIncoming, branchThresholds
               {returnError}
             </p>
           )}
-          {todayIncoming.length === 0 ? (
-            <EmptyState message="No incoming stock today. Items dispatched from Packing will appear here." />
+          {visibleIncoming.length === 0 ? (
+            <EmptyState message={todayOnly ? 'No pending stock was dispatched today.' : 'No pending incoming stock.'} />
           ) : (
             <div className="divide-y">
               {incomingRows.map((row) => {
@@ -804,7 +837,7 @@ export function StockTab({ branch, branchStock, branchIncoming, branchThresholds
                             </span>
                           )}
                         </p>
-                        <p className="text-xs text-muted-foreground">{fmt(receivedAt)} · {dispatchedBy}{entries.length > 1 ? ` · ${entries.length} batches merged` : ''}</p>
+                        <p className="text-xs text-muted-foreground">{receivedAt && Number.isFinite(Date.parse(receivedAt)) ? businessDateTime(receivedAt) + ' IST' : 'Dispatch time unavailable'} · {dispatchedBy}{entries.length > 1 ? ` · ${entries.length} batches merged` : ''}</p>
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
