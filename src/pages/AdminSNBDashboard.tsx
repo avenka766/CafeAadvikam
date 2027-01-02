@@ -4102,7 +4102,7 @@ function CashierReportTab(props: any) {
   const rows = useMemo(() => buildCashierSalesRows(db.operationBills, db.operationReturns, db.cashierPayments, db.counterSessions),
     [db.operationBills, db.operationReturns, db.cashierPayments, db.counterSessions]);
   const exportCashierReport = () => downloadExcelWorkbook(`SNB_Cashier_Report_${props.fromDate}_to_${props.toDate}.xls`, [
-    {name: 'Cashier Summary', rows: rows.map(row => ({CashierLogin:row.name,Sessions:row.sessions,GrossSales:row.grossSales,Discount:row.discount,Returns:row.returns,NetSales:row.netSales,Bills:row.bills,Cash:row.cash,UPI:row.upi,Card:row.card,CreditSales:row.credit,AdvanceCollected:row.advance,AdvanceBalanceCollected:row.advanceBalance,TotalAmountHandled:row.totalAmount}))},
+    {name: 'Cashier Summary', rows: rows.map(row => ({CashierLogin:row.name,Sessions:row.sessions,GrossSales:row.grossSales,Discount:row.discount,Returns:row.returns,NetSales:row.netSales,Bills:row.bills,Cash:row.cash,UPI:row.upi,Card:row.card,CreditSales:row.credit,AdvanceCollected:row.advance,AdvanceClosingTotalValue:row.advanceClosing,TotalAmountHandled:row.totalAmount}))},
     {name:'Advance Orders',rows:(db.bookings||[]).map(b=>({Order:b.order,DateIST:fmtDateTime(b.date),Cashier:b.cashier,OrderValue:b.value,Advance:b.advance,Mode:b.mode,Status:b.status,FinalBill:b.finalBill}))},
     {name: 'Sales Bills', rows: db.operationBills.map(b => ({BillType:billLabel(b),InvoiceNumber:b.billNo,DateIST:fmtDateTime(b.createdAt),RecordedAt:b.createdAt,Cashier:b.biller,Salesperson:b.salesperson,SalesAmount:b.total,Discount:b.discount,Payment:b.paymentMode,CounterSession:b.counterSessionId||''}))},
     {name: 'Return Receipts', rows: db.operationReturns.map(r => ({ReturnNo:r.returnNo,OriginalBill:r.originalBillNo,DateIST:fmtDateTime(r.createdAt),Cashier:r.returnedBy,ReturnAmount:r.total,RefundMode:r.returnPayMode||'',Reason:r.reason}))},
@@ -4123,12 +4123,12 @@ function CashierReportTab(props: any) {
         <Kpi label="Total Amount Handled" value={money(grandTotalAmount)} icon={<WalletCards className="size-5" />} tone="purple" />
         <Kpi label="Top Cashier" value={best ? best.name : "-"} sub={best ? money(best.netSales) : undefined} icon={<BarChart3 className="size-5" />} tone="amber" />
       </div>
-      <p className="rounded-xl bg-blue-50 p-3 text-xs font-semibold text-blue-900">Sales follow the invoice date in IST, matching History and Excel. Advance deposits follow their payment date. Later credit collections are excluded. Advance balance is included in payment modes. Counter Closure retains the original session date; an old session may include a next-day invoice.</p>
+      <p className="rounded-xl bg-blue-50 p-3 text-xs font-semibold text-blue-900">Sales follow the invoice date in IST, matching History and Excel. Advance deposits follow their payment date. Later credit collections are excluded. Advance Closing shows the full final invoice value, including earlier deposits. Only payments received in the selected period count toward Total Amount. Counter Closure retains the original session date; an old session may include a next-day invoice.</p>
       {props.dbReports.error && <div className="rounded-2xl bg-amber-50 p-3 text-xs font-bold text-amber-800 ring-1 ring-amber-100">Some database reports could not load: {props.dbReports.error}</div>}
       <Panel title="Cashier Accountability Report" icon={<BarChart3 className="size-4" />} action={<div className="flex flex-wrap gap-2"><button disabled={db.loading} className={cn(btnCls, "bg-white text-slate-700 ring-1 ring-slate-200 disabled:opacity-50")} onClick={() => void db.refresh()}><RefreshCcw className={cn("size-4", db.loading && "animate-spin")} /> Refresh</button><button disabled={db.loading || !!db.error} className={cn(btnCls, "bg-slate-950 text-white disabled:opacity-50")} onClick={exportCashierReport}><Download className="size-4" /> Excel</button></div>}>
         <DataTable
-          headers={["Rank", "Cashier Login", "Sessions", "Gross", "Discount", "Returns", "Net", "Bills", "Cash", "UPI", "Card", "Credit Sales", "Advance balance", "Advance", "Total Amount"]}
-          rows={rows.map((row: any, index: number) => [`#${index + 1}`, row.name, row.sessions || "-", money(row.grossSales), money(row.discount), money(row.returns), <span key="net" className="font-black text-emerald-700">{money(row.netSales)}</span>, row.bills, money(row.cash), money(row.upi), money(row.card), money(row.credit), money(row.advanceBalance), money(row.advance), <span key="total" className="font-black text-purple-700">{money(row.totalAmount)}</span>])}
+          headers={["Rank", "Cashier Login", "Sessions", "Gross", "Discount", "Returns", "Net", "Bills", "Cash", "UPI", "Card", "Credit Sales", "Advance Closing (Total Advance Value)", "Advance", "Total Amount"]}
+          rows={rows.map((row: any, index: number) => [`#${index + 1}`, row.name, row.sessions || "-", money(row.grossSales), money(row.discount), money(row.returns), <span key="net" className="font-black text-emerald-700">{money(row.netSales)}</span>, row.bills, money(row.cash), money(row.upi), money(row.card), money(row.credit), money(row.advanceClosing), money(row.advance), <span key="total" className="font-black text-purple-700">{money(row.totalAmount)}</span>])}
           empty={db.loading ? "Loading cashier sales data…" : db.error ? "Cashier report could not load completely. Refresh to retry." : "No cashier sales data found for the selected date range."}
           footer={rows.length > 0 ? [
             "Total", `${rows.length} Cashier${rows.length === 1 ? "" : "s"}`,
@@ -4142,7 +4142,7 @@ function CashierReportTab(props: any) {
             money(rows.reduce((s: number, r: any) => s + r.upi, 0)),
             money(rows.reduce((s: number, r: any) => s + r.card, 0)),
             money(rows.reduce((s: number, r: any) => s + r.credit, 0)),
-            money(rows.reduce((s: number, r: any) => s + r.advanceBalance, 0)),
+            money(rows.reduce((s: number, r: any) => s + r.advanceClosing, 0)),
             money(rows.reduce((s: number, r: any) => s + r.advance, 0)),
             money(grandTotalAmount),
           ] : undefined}
