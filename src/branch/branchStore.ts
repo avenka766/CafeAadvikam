@@ -1142,7 +1142,7 @@ export const useBranchStore = create<BranchState>((set, get) => ({
       return `Advance order could not be completed: ${error.message}`;
     }
     const row = data as Record<string, unknown>;
-    await get().fetchBranchData(branch, false, ['stock', 'sales', 'advance']); // EGRESS FIX: completing an advance order deducts stock, records a sale, and closes the order
+    await get().fetchBranchData(branch, true, ['stock', 'sales', 'advance']);
     set((state) => {
       const advanceOrders = { ...state.advanceOrders };
       advanceOrders[branch] = advanceOrders[branch].map((entry) => entry.id === orderId ? {
